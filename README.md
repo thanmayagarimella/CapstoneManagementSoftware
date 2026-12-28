@@ -4,7 +4,7 @@ Phase 1 foundation for a university-scoped capstone management application.
 
 ## Requirements
 
-- Python 3.12+
+- Python 3.12–3.14
 - PostgreSQL 14 or newer
 
 ## Local setup
@@ -29,4 +29,5 @@ Run the test suite with `$env:DJANGO_TEST_SQLITE = "true"; pytest` for the local
 
 ## Phase status
 
-- Phase 1: implementation in progress.
+- Phase 1: tenant foundation complete.
+- Phase 2: batches, roster import, and teams complete.
