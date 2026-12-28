@@ -1,0 +1,1 @@
+{% extends "core/base.html" %}{% block content %}<h1>Your batches</h1><ul>{% for membership in memberships %}<li>{{ membership.batch.department.name }} — {{ membership.batch.name }} · <a href="{% url 'batch_teams' membership.batch.id %}">Teams</a></li>{% empty %}<li>You are not enrolled in a batch yet.</li>{% endfor %}</ul>{% endblock %}

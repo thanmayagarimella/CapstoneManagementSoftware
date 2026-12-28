@@ -1,0 +1,1 @@
+{% extends "core/base.html" %}{% block content %}<h1>Your assigned teams</h1><ul>{% for assignment in assignments %}<li>{{ assignment.team.batch.name }} — {{ assignment.team.name }} · <a href="{% url 'topic_decision' assignment.team.id %}">Review topic</a></li>{% empty %}<li>No teams are assigned to you.</li>{% endfor %}</ul>{% endblock %}

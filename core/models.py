@@ -165,6 +165,87 @@ class Team(models.Model):
         return self.name
 
 
+class TopicProposal(models.Model):
+    class Status(models.TextChoices):
+        SUBMITTED = "submitted", "Awaiting guide decision"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+        CHANGES_REQUESTED = "changes_requested", "Changes requested"
+
+    team = models.ForeignKey(Team, on_delete=models.CASCADE, related_name="topic_proposals")
+    version = models.PositiveSmallIntegerField()
+    title = models.CharField(max_length=250)
+    abstract = models.TextField(max_length=10000)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.SUBMITTED)
+    submitted_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-version"]
+        constraints = [models.UniqueConstraint(fields=["team", "version"], name="unique_topic_version_per_team")]
+
+
+class GuidePreference(models.Model):
+    team = models.ForeignKey(Team, on_delete=models.CASCADE, related_name="guide_preferences")
+    guide = models.ForeignKey(User, on_delete=models.CASCADE, related_name="team_preferences")
+    rank = models.PositiveSmallIntegerField()
+
+    class Meta:
+        ordering = ["rank"]
+        constraints = [
+            models.UniqueConstraint(fields=["team", "guide"], name="unique_guide_preference_per_team"),
+            models.UniqueConstraint(fields=["team", "rank"], name="unique_guide_preference_rank"),
+            models.CheckConstraint(condition=Q(rank__gte=1, rank__lte=5), name="guide_preference_rank_1_to_5"),
+        ]
+
+
+class GuideAssignment(models.Model):
+    team = models.ForeignKey(Team, on_delete=models.CASCADE, related_name="guide_assignments")
+    guide = models.ForeignKey(User, on_delete=models.PROTECT, related_name="guide_assignments")
+    assigned_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="guide_assignments_made")
+    assigned_at = models.DateTimeField(auto_now_add=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["team"], condition=Q(active=True), name="one_active_guide_per_team")]
+
+
+class TopicDecision(models.Model):
+    class Decision(models.TextChoices):
+        APPROVED = "approved", "Approve"
+        REJECTED = "rejected", "Reject"
+        CHANGES_REQUESTED = "changes_requested", "Request changes"
+
+    proposal = models.OneToOneField(TopicProposal, on_delete=models.CASCADE, related_name="decision")
+    guide = models.ForeignKey(User, on_delete=models.PROTECT, related_name="topic_decisions")
+    decision = models.CharField(max_length=20, choices=Decision.choices)
+    comment = models.TextField(max_length=4000)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class AuditEvent(models.Model):
+    university = models.ForeignKey(University, on_delete=models.PROTECT, related_name="audit_events")
+    actor = models.ForeignKey(User, on_delete=models.PROTECT, related_name="audit_events")
+    event_type = models.CharField(max_length=60)
+    object_type = models.CharField(max_length=60)
+    object_id = models.PositiveBigIntegerField()
+    details = models.JSONField(default=dict)
+    occurred_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-occurred_at", "-id"]
+
+    def save(self, *args, **kwargs):
+        from django.core.exceptions import ValidationError
+        if self.pk and AuditEvent.objects.filter(pk=self.pk).exists():
+            raise ValidationError("Audit events are append-only.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        from django.core.exceptions import ValidationError
+        raise ValidationError("Audit events are append-only.")
+
+
 class TeamMembership(models.Model):
     batch = models.ForeignKey(Batch, on_delete=models.CASCADE, related_name="team_memberships")
     team = models.ForeignKey(Team, on_delete=models.CASCADE, related_name="memberships")

@@ -4,11 +4,12 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.contrib.auth.decorators import login_required
 from django.db import IntegrityError, transaction
+from django.db.models import Count, Q
 from django.http import Http404, HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
-from .models import Batch, BatchMembership, Department, Invite, Team, TeamInvitation, TeamMembership, University, User
+from .models import AuditEvent, Batch, BatchMembership, Department, GuideAssignment, GuidePreference, Invite, Team, TeamInvitation, TeamMembership, TopicDecision, TopicProposal, University, User
 from .services import preview_roster_csv
 
 
@@ -37,7 +38,11 @@ def logout_view(request):
 def home(request):
     if request.user.role == User.Role.PLATFORM_ADMIN:
         return redirect("university_list")
-    return redirect("department_list")
+    if request.user.role == User.Role.COORDINATOR:
+        return redirect("department_list")
+    if request.user.role == User.Role.GUIDE:
+        return redirect("guide_teams")
+    return redirect("student_batches")
 
 
 def register_university(request):
@@ -327,6 +332,174 @@ def coordinator_batch_teams(request, batch_id):
 
 
 @login_required
+def student_batches(request):
+    if request.user.role != User.Role.STUDENT:
+        raise Http404
+    memberships = BatchMembership.objects.filter(user=request.user, role=BatchMembership.Role.STUDENT, batch__department__university=request.user.university).select_related("batch", "batch__department").order_by("batch__name")
+    return render(request, "core/student_batches.html", {"memberships": memberships})
+
+
+def _student_team(request, team_id):
+    if request.user.role != User.Role.STUDENT:
+        raise Http404
+    membership = get_object_or_404(TeamMembership.objects.select_related("team__batch__department"), team_id=team_id, student=request.user)
+    if membership.team.batch.department.university_id != request.user.university_id:
+        raise Http404
+    return membership.team
+
+
+@login_required
+def topic_proposal(request, team_id):
+    team = _student_team(request, team_id)
+    latest = team.topic_proposals.first()
+    if request.method == "GET":
+        proposals = team.topic_proposals.select_related().order_by("-version")
+        decision = TopicDecision.objects.filter(proposal__team=team).select_related("guide").order_by("-created_at").first()
+        return render(request, "core/topic_proposal.html", {"team": team, "latest": latest, "proposals": proposals, "decision": decision})
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["GET", "POST"])
+    title = request.POST.get("title", "").strip()
+    abstract = request.POST.get("abstract", "").strip()
+    if not title or len(title) > 250 or not abstract or len(abstract) > 10000:
+        return render(request, "core/topic_proposal.html", {"team": team, "latest": latest, "error": "Title is required (max 250 characters) and abstract is required (max 10,000 characters)."}, status=400)
+    with transaction.atomic():
+        locked_team = Team.objects.select_for_update().get(pk=team.pk)
+        current = locked_team.topic_proposals.first()
+        if current and current.status != TopicProposal.Status.CHANGES_REQUESTED:
+            return render(request, "core/topic_proposal.html", {"team": team, "latest": current, "error": "A new version can be submitted after the guide requests changes."}, status=400)
+        version = (current.version + 1) if current else 1
+        proposal = TopicProposal.objects.create(team=locked_team, version=version, title=title, abstract=abstract)
+    return redirect("topic_proposal", team_id=team.pk)
+
+
+@login_required
+def guide_preferences(request, team_id):
+    team = _student_team(request, team_id)
+    active_assignment = GuideAssignment.objects.filter(team=team, active=True).first()
+    guides = User.objects.filter(batch_memberships__batch=team.batch, batch_memberships__role=BatchMembership.Role.GUIDE).order_by("name", "email")
+    preferences = team.guide_preferences.select_related("guide").order_by("rank")
+    if request.method == "GET":
+        return render(request, "core/guide_preferences.html", {"team": team, "guides": guides, "preferences": preferences, "locked": bool(active_assignment)})
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["GET", "POST"])
+    if active_assignment:
+        return render(request, "core/guide_preferences.html", {"team": team, "guides": guides, "preferences": preferences, "locked": True, "error": "Preferences are locked after guide assignment."}, status=400)
+    ranked = []
+    for guide in guides:
+        raw_rank = request.POST.get(f"rank_{guide.pk}", "").strip()
+        if raw_rank:
+            try:
+                rank = int(raw_rank)
+            except ValueError:
+                rank = 0
+            if not 1 <= rank <= 5:
+                return render(request, "core/guide_preferences.html", {"team": team, "guides": guides, "preferences": preferences, "error": "Guide ranks must be between 1 and 5."}, status=400)
+            ranked.append((rank, guide))
+    if len(ranked) > 5 or len({rank for rank, _ in ranked}) != len(ranked):
+        return render(request, "core/guide_preferences.html", {"team": team, "guides": guides, "preferences": preferences, "error": "Use up to five distinct preference ranks."}, status=400)
+    ranked.sort(key=lambda item: item[0])
+    with transaction.atomic():
+        locked_team = Team.objects.select_for_update().get(pk=team.pk)
+        if GuideAssignment.objects.filter(team=locked_team, active=True).exists():
+            raise Http404
+        locked_team.guide_preferences.all().delete()
+        for rank, guide in ranked:
+            GuidePreference.objects.create(team=locked_team, guide=guide, rank=rank)
+    return redirect("guide_preferences", team_id=team.pk)
+
+
+@login_required
+def guide_assignment(request, team_id):
+    if request.user.role != User.Role.COORDINATOR:
+        raise Http404
+    team = get_object_or_404(Team.objects.select_related("batch__department"), pk=team_id, batch__department__in=request.user.visible_departments())
+    guide_memberships = BatchMembership.objects.filter(batch=team.batch, role=BatchMembership.Role.GUIDE, user__role=User.Role.GUIDE).select_related("user")
+    guide_loads = {
+        assignment["guide_id"]: assignment["load"]
+        for assignment in GuideAssignment.objects.filter(active=True, team__batch=team.batch).values("guide_id").annotate(load=Count("id"))
+    }
+    guides = [{"user": membership.user, "load": guide_loads.get(membership.user_id, 0), "limit": team.batch.guide_load_limit} for membership in guide_memberships]
+    current_assignment = GuideAssignment.objects.filter(team=team, active=True).select_related("guide").first()
+    if request.method == "GET":
+        return render(request, "core/guide_assignment.html", {"team": team, "guides": guides, "current_assignment": current_assignment, "preferences": team.guide_preferences.select_related("guide").order_by("rank"), "proposal": team.topic_proposals.first()})
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["GET", "POST"])
+    try:
+        guide_id = int(request.POST.get("guide_id", ""))
+    except (TypeError, ValueError):
+        return render(request, "core/guide_assignment.html", {"team": team, "guides": guides, "current_assignment": current_assignment, "error": "Choose an enrolled guide."}, status=400)
+    with transaction.atomic():
+        batch = Batch.objects.select_for_update().get(pk=team.batch_id)
+        locked_team = Team.objects.select_for_update().get(pk=team.pk, batch=batch)
+        if not locked_team.topic_proposals.exists():
+            return render(request, "core/guide_assignment.html", {"team": team, "guides": guides, "current_assignment": current_assignment, "error": "Submit a topic proposal before assigning a guide."}, status=400)
+        selected_membership = get_object_or_404(BatchMembership.objects.select_related("user"), batch=batch, user_id=guide_id, user__role=User.Role.GUIDE, role=BatchMembership.Role.GUIDE)
+        current = GuideAssignment.objects.filter(team=locked_team, active=True).first()
+        if current and current.guide_id == selected_membership.user_id:
+            return redirect("guide_assignment", team_id=team.pk)
+        current_load = GuideAssignment.objects.filter(active=True, guide=selected_membership.user, team__batch=batch).count()
+        if current_load >= batch.guide_load_limit:
+            return render(request, "core/guide_assignment.html", {"team": team, "guides": guides, "current_assignment": current_assignment, "error": "This guide has reached the batch load limit."}, status=400)
+        old_guide_id = current.guide_id if current else None
+        if current:
+            current.active = False
+            current.ended_at = timezone.now()
+            current.save(update_fields=["active", "ended_at"])
+        assignment = GuideAssignment.objects.create(team=locked_team, guide=selected_membership.user, assigned_by=request.user)
+        AuditEvent.objects.create(
+            university=batch.department.university, actor=request.user, event_type="guide_assignment.changed",
+            object_type="team", object_id=locked_team.pk,
+            details={"previous_guide_id": old_guide_id, "new_guide_id": assignment.guide_id},
+        )
+    return redirect("guide_assignment", team_id=team.pk)
+
+
+@login_required
+def guide_teams(request):
+    if request.user.role != User.Role.GUIDE:
+        raise Http404
+    assignments = GuideAssignment.objects.filter(active=True, guide=request.user, team__batch__department__university=request.user.university).select_related("team", "team__batch", "team__batch__department").order_by("team__batch__name", "team__name")
+    return render(request, "core/guide_teams.html", {"assignments": assignments})
+
+
+@login_required
+def topic_decision(request, team_id):
+    if request.user.role != User.Role.GUIDE:
+        raise Http404
+    assignment_query = GuideAssignment.objects.filter(team_id=team_id, guide=request.user, active=True, team__batch__department__university=request.user.university)
+    if request.method == "GET":
+        assignment = get_object_or_404(assignment_query.select_related("team"))
+        proposal = assignment.team.topic_proposals.first()
+        if not proposal:
+            raise Http404
+        decision = TopicDecision.objects.filter(proposal=proposal).first()
+        return render(request, "core/topic_decision.html", {"assignment": assignment, "proposal": proposal, "decision": decision})
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["GET", "POST"])
+    choice = request.POST.get("decision", "")
+    comment = request.POST.get("comment", "").strip()
+    if choice not in TopicDecision.Decision.values or not comment or len(comment) > 4000:
+        assignment = get_object_or_404(assignment_query.select_related("team"))
+        proposal = assignment.team.topic_proposals.first()
+        return render(request, "core/topic_decision.html", {"assignment": assignment, "proposal": proposal, "error": "Choose a decision and provide a comment of at most 4,000 characters."}, status=400)
+    with transaction.atomic():
+        assignment = get_object_or_404(assignment_query.select_for_update().select_related("team"))
+        team = Team.objects.select_for_update().get(pk=assignment.team_id)
+        proposal = team.topic_proposals.select_for_update().first()
+        if not proposal or TopicDecision.objects.filter(proposal=proposal).exists():
+            raise Http404
+        decision = TopicDecision.objects.create(proposal=proposal, guide=request.user, decision=choice, comment=comment)
+        proposal.status = choice
+        proposal.save(update_fields=["status"])
+        AuditEvent.objects.create(
+            university=team.batch.department.university, actor=request.user, event_type="topic_decision.created",
+            object_type="topic_proposal", object_id=proposal.pk,
+            details={"decision_id": decision.pk, "decision": choice, "proposal_version": proposal.version},
+        )
+    return redirect("topic_decision", team_id=team_id)
+
+
+@login_required
 def create_invite(request):
     if request.user.role != User.Role.COORDINATOR:
         raise Http404
@@ -348,7 +521,10 @@ def create_invite(request):
     if role in {User.Role.STUDENT, User.Role.GUIDE}:
         if not batch_id:
             return render(request, "core/create_invite.html", {"departments": departments, "batches": batches, "error": "Choose a batch for student or guide invites."}, status=400)
-        batch = get_object_or_404(batches, pk=batch_id)
+        try:
+            batch = get_object_or_404(batches, pk=int(batch_id))
+        except (TypeError, ValueError):
+            return render(request, "core/create_invite.html", {"departments": departments, "batches": batches, "error": "Choose an accessible batch."}, status=400)
         department = batch.department
     else:
         try:

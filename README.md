@@ -31,3 +31,4 @@ Run the test suite with `$env:DJANGO_TEST_SQLITE = "true"; pytest` for the local
 
 - Phase 1: tenant foundation complete.
 - Phase 2: batches, roster import, and teams complete.
+- Phase 3: topic proposals, guide preferences, assignment, and decisions complete.

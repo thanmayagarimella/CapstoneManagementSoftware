@@ -22,5 +22,11 @@ urlpatterns = [
     path("batches/<int:batch_id>/teams/create/", views.create_team, name="create_team"),
     path("teams/<int:team_id>/invite/", views.invite_to_team, name="invite_to_team"),
     path("team-invites/<str:token>/accept/", views.accept_team_invite, name="accept_team_invite"),
+    path("student/batches/", views.student_batches, name="student_batches"),
+    path("teams/<int:team_id>/topic/", views.topic_proposal, name="topic_proposal"),
+    path("teams/<int:team_id>/preferences/", views.guide_preferences, name="guide_preferences"),
+    path("coordinator/teams/<int:team_id>/guide-assignment/", views.guide_assignment, name="guide_assignment"),
+    path("guide/teams/", views.guide_teams, name="guide_teams"),
+    path("guide/teams/<int:team_id>/topic-decision/", views.topic_decision, name="topic_decision"),
     path("invites/<str:token>/", views.accept_invite, name="accept_invite"),
 ]
