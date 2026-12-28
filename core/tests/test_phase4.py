@@ -65,6 +65,7 @@ def test_submission_versions_keep_prior_file_and_late_flag(client):
     assert Submission.objects.get(team=team, milestone=milestone, version=2).is_late is False
 
 
+@pytest.mark.django_db(transaction=True)
 def test_private_file_download_requires_team_or_assigned_reviewer_permission(client):
     university, coordinator, _, team, students, guide, milestone, requirement, _, _ = setup_milestone_cycle()
     client.force_login(students[0])
