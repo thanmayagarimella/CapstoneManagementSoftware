@@ -257,6 +257,32 @@ class AuditEvent(models.Model):
         raise ValidationError("Audit events are append-only.")
 
 
+class Reminder(models.Model):
+    team = models.ForeignKey(Team, on_delete=models.CASCADE, related_name="reminders")
+    sent_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="reminders_sent")
+    status_code = models.CharField(max_length=40)
+    message = models.CharField(max_length=1000)
+    sent_on = models.DateField()
+    sent_at = models.DateTimeField(auto_now_add=True)
+    recipient_emails = models.JSONField(default=list)
+    email_sent = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["team", "sent_on"], name="one_reminder_per_team_per_day")]
+        ordering = ["-sent_at"]
+
+
+class InAppNotification(models.Model):
+    reminder = models.ForeignKey(Reminder, on_delete=models.CASCADE, related_name="notifications")
+    recipient = models.ForeignKey(User, on_delete=models.CASCADE, related_name="notifications")
+    created_at = models.DateTimeField(auto_now_add=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["reminder", "recipient"], name="one_notification_per_reminder_recipient")]
+        ordering = ["-created_at"]
+
+
 class Milestone(models.Model):
     batch = models.ForeignKey(Batch, on_delete=models.CASCADE, related_name="milestones")
     name = models.CharField(max_length=160)

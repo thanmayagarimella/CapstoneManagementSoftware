@@ -124,7 +124,6 @@ def test_guide_load_limit_blocks_additional_assignment(client):
 
 @pytest.mark.parametrize("choice,expected_status", [
     (TopicDecision.Decision.APPROVED, TopicProposal.Status.APPROVED),
-    (TopicDecision.Decision.REJECTED, TopicProposal.Status.REJECTED),
 ])
 def test_terminal_topic_decisions_do_not_allow_resubmission(client, choice, expected_status):
     _, _, coordinator, _, student, guide, team = setup_cycle()
@@ -139,6 +138,20 @@ def test_terminal_topic_decisions_do_not_allow_resubmission(client, choice, expe
     assert response.status_code == 400
     assert TopicProposal.objects.get(team=team, version=1).status == expected_status
     assert TopicProposal.objects.filter(team=team).count() == 1
+
+
+def test_rejected_topic_can_be_replaced_with_a_new_version(client):
+    _, _, coordinator, _, student, guide, team = setup_cycle()
+    client.force_login(student)
+    submit_topic(client, team)
+    client.force_login(coordinator)
+    client.post(reverse("guide_assignment", args=[team.id]), {"guide_id": guide.id})
+    client.force_login(guide)
+    client.post(reverse("topic_decision", args=[team.id]), {"decision": TopicDecision.Decision.REJECTED, "comment": "The scope does not fit this batch."})
+    client.force_login(student)
+    response = submit_topic(client, team, title="Replacement topic", abstract="A new scope for the capstone.")
+    assert response.status_code == 302
+    assert TopicProposal.objects.get(team=team, version=2).status == TopicProposal.Status.SUBMITTED
 
 
 def test_reassignment_preserves_history_and_logs_both_guide_ids(client):

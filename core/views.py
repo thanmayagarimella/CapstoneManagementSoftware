@@ -1,22 +1,28 @@
 import os
+import logging
 from decimal import Decimal, InvalidOperation
 
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
+from django.core.mail import send_mail
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.contrib.auth.decorators import login_required
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Max, Q
-from django.http import FileResponse, Http404, HttpResponseNotAllowed
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseNotAllowed
 from django.utils.dateparse import parse_datetime
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
-from .models import AuditEvent, Batch, BatchMembership, CriterionMark, Department, GuideAssignment, GuidePreference, Invite, Milestone, MilestoneFileRequirement, MilestoneReviewer, Review, RubricCriterion, Submission, SubmissionFile, Team, TeamInvitation, TeamMembership, TopicDecision, TopicProposal, University, User
+from .models import AuditEvent, Batch, BatchMembership, CriterionMark, Department, GuideAssignment, GuidePreference, InAppNotification, Invite, Milestone, MilestoneFileRequirement, MilestoneReviewer, Reminder, Review, RubricCriterion, Submission, SubmissionFile, Team, TeamInvitation, TeamMembership, TopicDecision, TopicProposal, University, User
 from .services import preview_roster_csv, review_is_complete, rubric_weight_total, weighted_total
 from .storage import private_storage
 from .validators import MAX_UPLOAD_BYTES, file_extension, validate_uploaded_file
+from .csv_export import render_csv
+from .status_rules import STATUS_PRIORITY, evaluate_team
+
+logger = logging.getLogger(__name__)
 
 
 def login_view(request):
@@ -44,11 +50,7 @@ def logout_view(request):
 def home(request):
     if request.user.role == User.Role.PLATFORM_ADMIN:
         return redirect("university_list")
-    if request.user.role == User.Role.COORDINATOR:
-        return redirect("department_list")
-    if request.user.role == User.Role.GUIDE:
-        return redirect("guide_teams")
-    return redirect("student_batches")
+    return redirect("dashboard")
 
 
 def register_university(request):
@@ -371,8 +373,8 @@ def topic_proposal(request, team_id):
     with transaction.atomic():
         locked_team = Team.objects.select_for_update().get(pk=team.pk)
         current = locked_team.topic_proposals.first()
-        if current and current.status != TopicProposal.Status.CHANGES_REQUESTED:
-            return render(request, "core/topic_proposal.html", {"team": team, "latest": current, "error": "A new version can be submitted after the guide requests changes."}, status=400)
+        if current and current.status not in {TopicProposal.Status.CHANGES_REQUESTED, TopicProposal.Status.REJECTED}:
+            return render(request, "core/topic_proposal.html", {"team": team, "latest": current, "error": "A new version can be submitted after the guide requests changes or rejects the topic."}, status=400)
         version = (current.version + 1) if current else 1
         proposal = TopicProposal.objects.create(team=locked_team, version=version, title=title, abstract=abstract)
     return redirect("topic_proposal", team_id=team.pk)
@@ -951,6 +953,150 @@ def coordinator_change_mark(request, submission_id):
                 details={"submission_id": submission.pk, "student_id": student_id, "criterion_id": criterion_id, "old_score": str(old_score), "new_score": str(score), "reason": reason or None},
             )
     return redirect("coordinator_milestone_marks", milestone_id=submission.milestone_id)
+
+
+@login_required
+def dashboard(request):
+    user = request.user
+    if user.role == User.Role.PLATFORM_ADMIN:
+        return redirect("university_list")
+    if user.role == User.Role.COORDINATOR:
+        teams = Team.objects.filter(batch__department__in=user.visible_departments())
+        batches = Batch.objects.filter(department__in=user.visible_departments()).select_related("department")
+    elif user.role == User.Role.GUIDE:
+        teams = Team.objects.filter(
+            Q(guide_assignments__guide=user, guide_assignments__active=True)
+            | Q(milestone_reviewer_assignments__reviewer=user),
+            batch__department__university=user.university,
+        ).distinct()
+        batches = Batch.objects.filter(pk__in=teams.values_list("batch_id", flat=True)).select_related("department")
+    elif user.role == User.Role.STUDENT:
+        teams = Team.objects.filter(memberships__student=user, batch__department__university=user.university).distinct()
+        batches = Batch.objects.filter(pk__in=teams.values_list("batch_id", flat=True)).select_related("department")
+    else:
+        raise Http404
+    batch_filter = request.GET.get("batch", "")
+    if batch_filter:
+        try:
+            teams = teams.filter(batch_id=int(batch_filter))
+        except (TypeError, ValueError):
+            teams = teams.none()
+    status_filter = request.GET.get("status", "")
+    actor_filter = request.GET.get("actor", "")
+    rows = []
+    now = timezone.now()
+    for team in teams.select_related("batch", "batch__department").prefetch_related("memberships"):
+        statuses = evaluate_team(team, now=now)
+        if status_filter and not any(status.code == status_filter for status in statuses):
+            continue
+        if actor_filter and not any(status.actor == actor_filter for status in statuses):
+            continue
+        next_deadline = next((status.deadline for status in statuses if status.deadline), None)
+        if next_deadline is None:
+            upcoming = []
+            for milestone in team.batch.milestones.filter(deadline__gt=now):
+                if not Submission.objects.filter(team=team, milestone=milestone).exists():
+                    upcoming.append(milestone.deadline)
+            next_deadline = min(upcoming) if upcoming else None
+        rows.append({"team": team, "statuses": statuses, "primary": statuses[0], "next_deadline": next_deadline})
+    rows.sort(key=lambda row: (row["primary"].priority, -row["primary"].days_waiting, row["team"].name))
+    notifications = InAppNotification.objects.filter(recipient=user, read_at__isnull=True).select_related("reminder", "reminder__team")[:10]
+    status_choices = [(code, code.replace("_", " ").title()) for code in STATUS_PRIORITY]
+    return render(request, "core/dashboard.html", {
+        "rows": rows, "batches": batches.order_by("department__name", "name"), "status_choices": status_choices,
+        "selected_batch": batch_filter, "selected_status": status_filter, "selected_actor": actor_filter,
+        "notifications": notifications,
+    })
+
+
+@login_required
+def remind_team(request, team_id):
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    team = get_object_or_404(Team.objects.select_related("batch__department__university"), pk=team_id)
+    if request.user.role == User.Role.COORDINATOR:
+        allowed = team.batch.department_id in request.user.visible_departments().values_list("id", flat=True)
+    elif request.user.role == User.Role.GUIDE:
+        allowed = (
+            GuideAssignment.objects.filter(team=team, guide=request.user, active=True).exists()
+            or MilestoneReviewer.objects.filter(team=team, reviewer=request.user).exists()
+        )
+    else:
+        allowed = False
+    if not allowed or request.user.university_id != team.batch.department.university_id:
+        raise Http404
+    primary = evaluate_team(team)[0]
+    if primary.actor == "none":
+        messages.error(request, "This team has no pending action to remind about.")
+        return redirect("dashboard")
+    recipients = list(User.objects.filter(pk__in=primary.recipient_ids, is_active=True).order_by("email"))
+    if not recipients:
+        messages.error(request, "No active user is assigned to the next action.")
+        return redirect("dashboard")
+    message = f"{team.name}: {primary.reason} Please take the next action."
+    try:
+        with transaction.atomic():
+            reminder = Reminder.objects.create(
+                team=team, sent_by=request.user, status_code=primary.code, message=message,
+                sent_on=timezone.localdate(), recipient_emails=[recipient.email for recipient in recipients],
+            )
+            InAppNotification.objects.bulk_create([InAppNotification(reminder=reminder, recipient=recipient) for recipient in recipients])
+    except IntegrityError:
+        messages.error(request, "A reminder was already sent for this team today.")
+        return redirect("dashboard")
+    try:
+        send_mail(f"Capstone action needed: {team.name}", message, None, [recipient.email for recipient in recipients], fail_silently=False)
+    except Exception:
+        logger.exception("Reminder email failed for team %s", team.pk)
+        messages.warning(request, "The in-app reminder was created, but email delivery failed. Check the email configuration.")
+    else:
+        reminder.email_sent = True
+        reminder.save(update_fields=["email_sent"])
+        messages.success(request, "In-app and email reminders were sent.")
+    return redirect("dashboard")
+
+
+@login_required
+def read_notification(request, notification_id):
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    notification = get_object_or_404(InAppNotification, pk=notification_id, recipient=request.user)
+    if not notification.read_at:
+        notification.read_at = timezone.now()
+        notification.save(update_fields=["read_at"])
+    return redirect("dashboard")
+
+
+@login_required
+def export_milestone_marks(request, milestone_id):
+    if request.user.role != User.Role.COORDINATOR:
+        raise Http404
+    milestone = _owned_milestone(request, milestone_id)
+    if not milestone.published_at or not milestone.locked_at:
+        return render(request, "core/coordinator_milestone_marks.html", {"milestone": milestone, "error": "Marks must be published and locked before export."}, status=400)
+    headers = ["University", "Department", "Batch", "Milestone", "Team", "Student", "Email", "Roll number", "Criterion", "Score", "Criterion maximum", "Weight percent", "Weighted total", "Milestone maximum"]
+    export_rows = []
+    criteria = list(milestone.criteria.all())
+    for team in Team.objects.filter(batch=milestone.batch).prefetch_related("memberships__student").order_by("name"):
+        submission = _latest_submission(team, milestone)
+        review = Review.objects.filter(submission=submission).first() if submission else None
+        if not review:
+            continue
+        mark_map = {(mark.student_id, mark.criterion_id): mark for mark in CriterionMark.objects.filter(review=review).select_related("criterion")}
+        for membership in team.memberships.all():
+            total = weighted_total(review, membership.student, milestone)
+            for criterion in criteria:
+                mark = mark_map.get((membership.student_id, criterion.pk))
+                if mark:
+                    export_rows.append([
+                        milestone.batch.department.university.name, milestone.batch.department.name,
+                        milestone.batch.name, milestone.name, team.name, membership.student.name,
+                        membership.student.email, membership.student.roll_number, criterion.name,
+                        mark.score, criterion.max_marks, criterion.weight, total, milestone.maximum_marks,
+                    ])
+    response = HttpResponse(render_csv(headers, export_rows), content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = f'attachment; filename="marks-{milestone.pk}.csv"'
+    return response
 
 
 @login_required

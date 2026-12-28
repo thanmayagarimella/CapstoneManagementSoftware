@@ -43,5 +43,9 @@ urlpatterns = [
     path("reviewer/submissions/", views.reviewer_submissions, name="reviewer_submissions"),
     path("reviewer/submissions/<int:submission_id>/review/", views.review_submission, name="review_submission"),
     path("submission-files/<int:file_id>/download/", views.download_submission_file, name="download_submission_file"),
+    path("dashboard/", views.dashboard, name="dashboard"),
+    path("teams/<int:team_id>/remind/", views.remind_team, name="remind_team"),
+    path("notifications/<int:notification_id>/read/", views.read_notification, name="read_notification"),
+    path("coordinator/milestones/<int:milestone_id>/export.csv", views.export_milestone_marks, name="export_milestone_marks"),
     path("invites/<str:token>/", views.accept_invite, name="accept_invite"),
 ]
