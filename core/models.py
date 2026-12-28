@@ -1,12 +1,23 @@
 import hashlib
+import os
 import secrets
+import uuid
 from datetime import timedelta
+from decimal import Decimal
 
 from django.contrib.auth.models import AbstractUser, UserManager
 from django.db import models
 from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils import timezone
+
+from .storage import private_storage
+from .validators import validate_uploaded_file
+
+
+def private_submission_path(instance, filename):
+    extension = os.path.splitext(filename or "")[1].lower().lstrip(".")
+    return f"submissions/{instance.submission_id}/{uuid.uuid4().hex}.{extension}"
 
 
 class University(models.Model):
@@ -244,6 +255,149 @@ class AuditEvent(models.Model):
     def delete(self, *args, **kwargs):
         from django.core.exceptions import ValidationError
         raise ValidationError("Audit events are append-only.")
+
+
+class Milestone(models.Model):
+    batch = models.ForeignKey(Batch, on_delete=models.CASCADE, related_name="milestones")
+    name = models.CharField(max_length=160)
+    deadline = models.DateTimeField()
+    maximum_marks = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("100.00"))
+    created_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="milestones_created")
+    created_at = models.DateTimeField(auto_now_add=True)
+    published_at = models.DateTimeField(null=True, blank=True)
+    published_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.PROTECT, related_name="milestones_published")
+    locked_at = models.DateTimeField(null=True, blank=True)
+    locked_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.PROTECT, related_name="milestones_locked")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["batch", "name"], name="unique_milestone_per_batch"),
+            models.CheckConstraint(condition=Q(maximum_marks__gt=0), name="milestone_maximum_marks_positive"),
+        ]
+        ordering = ["deadline", "name"]
+
+    @property
+    def marks_published(self):
+        return self.published_at is not None
+
+    @property
+    def marks_locked(self):
+        return self.locked_at is not None
+
+
+class MilestoneFileRequirement(models.Model):
+    ALLOWED_EXTENSIONS = ("pdf", "docx", "pptx", "zip")
+
+    milestone = models.ForeignKey(Milestone, on_delete=models.CASCADE, related_name="file_requirements")
+    name = models.CharField(max_length=120)
+    allowed_extensions = models.JSONField(default=list)
+    max_size_bytes = models.PositiveBigIntegerField(default=20 * 1024 * 1024)
+    required = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["milestone", "name"], name="unique_file_requirement_per_milestone")]
+        ordering = ["name"]
+
+
+class RubricCriterion(models.Model):
+    milestone = models.ForeignKey(Milestone, on_delete=models.CASCADE, related_name="criteria")
+    name = models.CharField(max_length=120)
+    description = models.TextField(blank=True, max_length=2000)
+    max_marks = models.DecimalField(max_digits=8, decimal_places=2)
+    weight = models.DecimalField(max_digits=5, decimal_places=2)
+    position = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["milestone", "name"], name="unique_criterion_per_milestone"),
+            models.CheckConstraint(condition=Q(max_marks__gt=0), name="criterion_max_marks_positive"),
+            models.CheckConstraint(condition=Q(weight__gte=0, weight__lte=100), name="criterion_weight_0_to_100"),
+        ]
+        ordering = ["position", "id"]
+
+
+class MilestoneReviewer(models.Model):
+    milestone = models.ForeignKey(Milestone, on_delete=models.CASCADE, related_name="reviewer_assignments")
+    team = models.ForeignKey(Team, on_delete=models.CASCADE, related_name="milestone_reviewer_assignments")
+    reviewer = models.ForeignKey(User, on_delete=models.PROTECT, related_name="milestone_reviews_assigned")
+    assigned_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="milestone_reviewers_assigned")
+    assigned_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["milestone", "team"], name="one_reviewer_per_team_milestone")]
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        if self.milestone_id and self.team_id and self.milestone.batch_id != self.team.batch_id:
+            raise ValidationError("Reviewer assignment team must belong to the milestone batch.")
+        if self.reviewer_id and self.milestone_id:
+            if not BatchMembership.objects.filter(batch_id=self.milestone.batch_id, user_id=self.reviewer_id, role=BatchMembership.Role.GUIDE).exists():
+                raise ValidationError("Reviewer must be a guide enrolled in the milestone batch.")
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+
+class Submission(models.Model):
+    team = models.ForeignKey(Team, on_delete=models.CASCADE, related_name="submissions")
+    milestone = models.ForeignKey(Milestone, on_delete=models.CASCADE, related_name="submissions")
+    version = models.PositiveSmallIntegerField()
+    submitted_at = models.DateTimeField(auto_now_add=True)
+    is_late = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["team", "milestone", "version"], name="unique_submission_version")]
+        ordering = ["-version"]
+
+
+class SubmissionFile(models.Model):
+    submission = models.ForeignKey(Submission, on_delete=models.CASCADE, related_name="files")
+    requirement = models.ForeignKey(MilestoneFileRequirement, on_delete=models.PROTECT, related_name="submission_files")
+    file = models.FileField(upload_to="private_submission_path", storage=private_storage, validators=[validate_uploaded_file])
+    original_name = models.CharField(max_length=255)
+    size_bytes = models.PositiveBigIntegerField()
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["submission", "requirement"], name="one_file_per_requirement_per_submission")]
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        if self.submission_id and self.requirement_id and self.submission.milestone_id != self.requirement.milestone_id:
+            raise ValidationError("File requirement must belong to the submission milestone.")
+        if self.file and self.requirement_id:
+            extension = os.path.splitext(self.file.name or "")[1].lower().lstrip(".")
+            if extension not in self.requirement.allowed_extensions:
+                raise ValidationError("File extension is not allowed by this requirement.")
+            if self.file.size > self.requirement.max_size_bytes:
+                raise ValidationError("File exceeds this requirement's size limit.")
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+
+class Review(models.Model):
+    submission = models.OneToOneField(Submission, on_delete=models.CASCADE, related_name="review")
+    reviewer = models.ForeignKey(User, on_delete=models.PROTECT, related_name="reviews_written")
+    feedback = models.TextField(max_length=10000)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class CriterionMark(models.Model):
+    review = models.ForeignKey(Review, on_delete=models.CASCADE, related_name="marks")
+    student = models.ForeignKey(User, on_delete=models.PROTECT, related_name="criterion_marks")
+    criterion = models.ForeignKey(RubricCriterion, on_delete=models.PROTECT, related_name="marks")
+    score = models.DecimalField(max_digits=8, decimal_places=2)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["review", "student", "criterion"], name="unique_student_criterion_mark"),
+            models.CheckConstraint(condition=Q(score__gte=0), name="criterion_mark_nonnegative"),
+        ]
 
 
 class TeamMembership(models.Model):

@@ -5,4 +5,5 @@ __pycache__/
 *.sqlite3
 staticfiles/
 media/
+private_uploads/
 .pytest_cache/

@@ -1,16 +1,22 @@
+import os
+from decimal import Decimal, InvalidOperation
+
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.contrib.auth.decorators import login_required
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
-from django.http import Http404, HttpResponseNotAllowed
+from django.db.models import Count, Max, Q
+from django.http import FileResponse, Http404, HttpResponseNotAllowed
+from django.utils.dateparse import parse_datetime
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
-from .models import AuditEvent, Batch, BatchMembership, Department, GuideAssignment, GuidePreference, Invite, Team, TeamInvitation, TeamMembership, TopicDecision, TopicProposal, University, User
-from .services import preview_roster_csv
+from .models import AuditEvent, Batch, BatchMembership, CriterionMark, Department, GuideAssignment, GuidePreference, Invite, Milestone, MilestoneFileRequirement, MilestoneReviewer, Review, RubricCriterion, Submission, SubmissionFile, Team, TeamInvitation, TeamMembership, TopicDecision, TopicProposal, University, User
+from .services import preview_roster_csv, review_is_complete, rubric_weight_total, weighted_total
+from .storage import private_storage
+from .validators import MAX_UPLOAD_BYTES, file_extension, validate_uploaded_file
 
 
 def login_view(request):
@@ -497,6 +503,454 @@ def topic_decision(request, team_id):
             details={"decision_id": decision.pk, "decision": choice, "proposal_version": proposal.version},
         )
     return redirect("topic_decision", team_id=team_id)
+
+
+def _owned_milestone(request, milestone_id):
+    if request.user.role != User.Role.COORDINATOR:
+        raise Http404
+    return get_object_or_404(Milestone.objects.select_related("batch__department__university"), pk=milestone_id, batch__department__in=request.user.visible_departments())
+
+
+def _parse_deadline(raw):
+    value = parse_datetime(raw or "")
+    if value is None:
+        return None
+    if timezone.is_naive(value):
+        value = timezone.make_aware(value, timezone.get_current_timezone())
+    return value
+
+
+@login_required
+def milestone_list(request, batch_id):
+    batch = _owned_batch(request, batch_id)
+    if request.method == "GET":
+        milestones = batch.milestones.prefetch_related("criteria", "file_requirements").all()
+        return render(request, "core/milestones.html", {"batch": batch, "milestones": milestones})
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["GET", "POST"])
+    name = request.POST.get("name", "").strip()
+    deadline = _parse_deadline(request.POST.get("deadline"))
+    try:
+        maximum_marks = Decimal(request.POST.get("maximum_marks", "100"))
+    except (InvalidOperation, TypeError):
+        maximum_marks = Decimal("0")
+    if not name or len(name) > 160 or deadline is None or not maximum_marks.is_finite() or not Decimal("0") < maximum_marks <= Decimal("999999.99"):
+        return render(request, "core/milestones.html", {"batch": batch, "milestones": batch.milestones.all(), "error": "Provide a name, deadline, and positive maximum marks."}, status=400)
+    if Milestone.objects.filter(batch=batch, name=name).exists():
+        return render(request, "core/milestones.html", {"batch": batch, "milestones": batch.milestones.all(), "error": "A milestone with this name already exists in the batch."}, status=400)
+    milestone = Milestone.objects.create(batch=batch, name=name, deadline=deadline, maximum_marks=maximum_marks, created_by=request.user)
+    return redirect("milestone_configure", milestone_id=milestone.pk)
+
+
+@login_required
+def milestone_configure(request, milestone_id):
+    milestone = _owned_milestone(request, milestone_id)
+    teams = Team.objects.filter(batch=milestone.batch).order_by("name")
+    guides = User.objects.filter(batch_memberships__batch=milestone.batch, batch_memberships__role=BatchMembership.Role.GUIDE).order_by("name")
+    reviewers = milestone.reviewer_assignments.select_related("team", "reviewer").order_by("team__name")
+    locked_config = milestone.submissions.exists()
+    return render(request, "core/milestone_configure.html", {
+        "milestone": milestone, "teams": teams, "guides": guides, "reviewers": reviewers,
+        "locked_config": locked_config, "weight_total": rubric_weight_total(milestone),
+    })
+
+
+@login_required
+def add_rubric_criterion(request, milestone_id):
+    milestone = _owned_milestone(request, milestone_id)
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    if milestone.submissions.exists() or milestone.published_at:
+        return render(request, "core/milestone_configure.html", {"milestone": milestone, "error": "Rubric is locked after the first submission."}, status=400)
+    name = request.POST.get("name", "").strip()
+    description = request.POST.get("description", "").strip()
+    try:
+        max_marks = Decimal(request.POST.get("max_marks", ""))
+        weight = Decimal(request.POST.get("weight", ""))
+        if not max_marks.is_finite() or not weight.is_finite() or not Decimal("0") < max_marks <= Decimal("999999.99") or weight < 0 or weight > 100 or len(name) > 120 or len(description) > 2000:
+            raise InvalidOperation
+    except (InvalidOperation, TypeError, ValueError):
+        return render(request, "core/milestone_configure.html", {"milestone": milestone, "error": "Enter a criterion name, positive maximum marks, and weight from 0 to 100."}, status=400)
+    if not name:
+        return render(request, "core/milestone_configure.html", {"milestone": milestone, "error": "Criterion name is required and must be unique."}, status=400)
+    with transaction.atomic():
+        locked = Milestone.objects.select_for_update().get(pk=milestone.pk)
+        if locked.submissions.exists() or locked.published_at:
+            return render(request, "core/milestone_configure.html", {"milestone": locked, "error": "Rubric is locked after the first submission."}, status=400)
+        if locked.criteria.filter(name=name).exists():
+            return render(request, "core/milestone_configure.html", {"milestone": locked, "error": "Criterion name must be unique."}, status=400)
+        position = (locked.criteria.aggregate(max_position=Max("position"))["max_position"] or 0) + 1
+        RubricCriterion.objects.create(milestone=locked, name=name, description=description, max_marks=max_marks, weight=weight, position=position)
+    return redirect("milestone_configure", milestone_id=milestone.pk)
+
+
+@login_required
+def add_file_requirement(request, milestone_id):
+    milestone = _owned_milestone(request, milestone_id)
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    if milestone.submissions.exists() or milestone.published_at:
+        return render(request, "core/milestone_configure.html", {"milestone": milestone, "error": "File requirements are locked after the first submission."}, status=400)
+    name = request.POST.get("name", "").strip()
+    extension = request.POST.get("extension", "").lower().lstrip(".")
+    try:
+        max_size_mb = int(request.POST.get("max_size_mb", "20"))
+    except (TypeError, ValueError):
+        max_size_mb = 0
+    max_size_limit_mb = MAX_UPLOAD_BYTES // (1024 * 1024)
+    if not name or len(name) > 120 or extension not in MilestoneFileRequirement.ALLOWED_EXTENSIONS or not 1 <= max_size_mb <= max_size_limit_mb:
+        return render(request, "core/milestone_configure.html", {"milestone": milestone, "error": "Enter a name, allowed file type, and size limit from 1 to 20 MiB."}, status=400)
+    with transaction.atomic():
+        locked = Milestone.objects.select_for_update().get(pk=milestone.pk)
+        if locked.submissions.exists() or locked.published_at:
+            return render(request, "core/milestone_configure.html", {"milestone": locked, "error": "File requirements are locked after the first submission."}, status=400)
+        if locked.file_requirements.filter(name=name).exists():
+            return render(request, "core/milestone_configure.html", {"milestone": locked, "error": "File requirement name must be unique."}, status=400)
+        MilestoneFileRequirement.objects.create(milestone=locked, name=name, allowed_extensions=[extension], max_size_bytes=max_size_mb * 1024 * 1024, required=request.POST.get("required") == "on")
+    return redirect("milestone_configure", milestone_id=milestone.pk)
+
+
+@login_required
+def assign_milestone_reviewer(request, milestone_id):
+    milestone = _owned_milestone(request, milestone_id)
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    if milestone.submissions.exists() or milestone.published_at:
+        return render(request, "core/milestone_configure.html", {"milestone": milestone, "error": "Reviewer assignments are locked after the first submission."}, status=400)
+    try:
+        team_id = int(request.POST.get("team_id", ""))
+        reviewer_id = int(request.POST.get("reviewer_id", ""))
+    except (TypeError, ValueError):
+        return render(request, "core/milestone_configure.html", {"milestone": milestone, "error": "Choose a team and enrolled guide."}, status=400)
+    with transaction.atomic():
+        locked = Milestone.objects.select_for_update().get(pk=milestone.pk)
+        if locked.submissions.exists() or locked.published_at:
+            return render(request, "core/milestone_configure.html", {"milestone": locked, "error": "Reviewer assignments are locked after the first submission."}, status=400)
+        team = get_object_or_404(Team, pk=team_id, batch=locked.batch)
+        reviewer = get_object_or_404(User, pk=reviewer_id, role=User.Role.GUIDE, batch_memberships__batch=locked.batch, batch_memberships__role=BatchMembership.Role.GUIDE)
+        previous = MilestoneReviewer.objects.filter(milestone=locked, team=team).first()
+        assignment, _ = MilestoneReviewer.objects.update_or_create(milestone=locked, team=team, defaults={"reviewer": reviewer, "assigned_by": request.user})
+        AuditEvent.objects.create(
+            university=locked.batch.department.university, actor=request.user, event_type="milestone.reviewer_assigned",
+            object_type="milestone", object_id=locked.pk,
+            details={"team_id": team.pk, "previous_reviewer_id": previous.reviewer_id if previous else None, "reviewer_id": assignment.reviewer_id},
+        )
+    return redirect("milestone_configure", milestone_id=milestone.pk)
+
+
+@login_required
+def change_milestone_deadline(request, milestone_id):
+    milestone = _owned_milestone(request, milestone_id)
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    new_deadline = _parse_deadline(request.POST.get("deadline"))
+    if new_deadline is None:
+        return render(request, "core/milestone_configure.html", {"milestone": milestone, "error": "Enter a valid deadline."}, status=400)
+    with transaction.atomic():
+        locked = Milestone.objects.select_for_update().get(pk=milestone.pk)
+        old_deadline = locked.deadline
+        locked.deadline = new_deadline
+        locked.save(update_fields=["deadline"])
+        if old_deadline != new_deadline:
+            AuditEvent.objects.create(
+                university=locked.batch.department.university, actor=request.user, event_type="milestone.deadline_changed",
+                object_type="milestone", object_id=locked.pk,
+                details={"old_deadline": old_deadline.isoformat(), "new_deadline": new_deadline.isoformat()},
+            )
+    return redirect("milestone_configure", milestone_id=milestone.pk)
+
+
+@login_required
+def team_milestones(request, team_id):
+    team = _student_team(request, team_id)
+    if request.method != "GET":
+        return HttpResponseNotAllowed(["GET"])
+    milestones = team.batch.milestones.order_by("deadline", "name")
+    return render(request, "core/team_milestones.html", {"team": team, "milestones": milestones})
+
+
+@login_required
+def milestone_submission(request, team_id, milestone_id):
+    team = _student_team(request, team_id)
+    milestone = get_object_or_404(Milestone, pk=milestone_id, batch=team.batch, batch__department__university=request.user.university)
+    requirements = list(milestone.file_requirements.all())
+    if request.method == "GET":
+        submissions = team.submissions.filter(milestone=milestone).prefetch_related("files").order_by("-version")
+        own_marks = []
+        feedback = None
+        latest = submissions.first()
+        if milestone.published_at and latest:
+            review = Review.objects.filter(submission=latest).first()
+            if review:
+                own_marks = list(CriterionMark.objects.filter(review=review, student=request.user).select_related("criterion"))
+                feedback = review.feedback
+        return render(request, "core/milestone_submission.html", {
+            "team": team, "milestone": milestone, "requirements": requirements,
+            "submissions": submissions, "latest": latest, "own_marks": own_marks,
+            "feedback": feedback,
+            "own_total": weighted_total(Review.objects.filter(submission=latest).first(), request.user, milestone) if milestone.published_at and latest and Review.objects.filter(submission=latest).exists() else None,
+        })
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["GET", "POST"])
+    if milestone.published_at:
+        return render(request, "core/milestone_submission.html", {"team": team, "milestone": milestone, "requirements": requirements, "error": "Submissions are closed after marks are published."}, status=400)
+    expected_keys = {f"requirement_{requirement.pk}" for requirement in requirements}
+    if any(key not in expected_keys for key in request.FILES.keys()):
+        return render(request, "core/milestone_submission.html", {"team": team, "milestone": milestone, "requirements": requirements, "error": "Upload files only for listed requirements."}, status=400)
+    selected_files = []
+    errors = []
+    for requirement in requirements:
+        files = request.FILES.getlist(f"requirement_{requirement.pk}")
+        if len(files) > 1:
+            errors.append(f"Upload one file for {requirement.name}.")
+        elif requirement.required and not files:
+            errors.append(f"{requirement.name} is required.")
+        elif files:
+            upload = files[0]
+            extension = file_extension(upload.name)
+            if extension not in requirement.allowed_extensions:
+                errors.append(f"{requirement.name} accepts: {', '.join(requirement.allowed_extensions)}.")
+            elif upload.size > requirement.max_size_bytes:
+                errors.append(f"{requirement.name} exceeds its file size limit.")
+            else:
+                try:
+                    validate_uploaded_file(upload)
+                except ValidationError as exc:
+                    errors.extend(exc.messages)
+                else:
+                    selected_files.append((requirement, upload))
+    if errors:
+        return render(request, "core/milestone_submission.html", {"team": team, "milestone": milestone, "requirements": requirements, "error": " ".join(errors)}, status=400)
+    stored_names = []
+    try:
+        with transaction.atomic():
+            locked_milestone = Milestone.objects.select_for_update().get(pk=milestone.pk)
+            locked_batch = Batch.objects.select_for_update().get(pk=team.batch_id)
+            locked_team = Team.objects.select_for_update().get(pk=team.pk)
+            if locked_milestone.published_at:
+                raise ValidationError("Submissions are closed after marks are published.")
+            late = timezone.now() > locked_milestone.deadline
+            if late and locked_batch.late_policy == Batch.LatePolicy.REJECT:
+                raise ValidationError("The deadline has passed and this batch rejects late submissions.")
+            current_version = Submission.objects.filter(team=locked_team, milestone=locked_milestone).aggregate(max_version=Max("version"))["max_version"] or 0
+            submission = Submission.objects.create(team=locked_team, milestone=locked_milestone, version=current_version + 1, is_late=late)
+            for requirement, upload in selected_files:
+                original_name = os.path.basename(upload.name.replace("\\", "/"))[:255]
+                file_row = SubmissionFile(submission=submission, requirement=requirement, file=upload, original_name=original_name, size_bytes=upload.size)
+                file_row.save()
+                stored_names.append(file_row.file.name)
+    except ValidationError as exc:
+        for stored_name in stored_names:
+            private_storage.delete(stored_name)
+        return render(request, "core/milestone_submission.html", {"team": team, "milestone": milestone, "requirements": requirements, "error": " ".join(exc.messages)}, status=400)
+    except IntegrityError:
+        for stored_name in stored_names:
+            private_storage.delete(stored_name)
+        return render(request, "core/milestone_submission.html", {"team": team, "milestone": milestone, "requirements": requirements, "error": "The submission could not be saved; refresh and try again."}, status=400)
+    return redirect("milestone_submission", team_id=team.pk, milestone_id=milestone.pk)
+
+
+def _latest_submission(team, milestone):
+    return Submission.objects.filter(team=team, milestone=milestone).order_by("-version").first()
+
+
+@login_required
+def reviewer_submissions(request):
+    if request.user.role != User.Role.GUIDE:
+        raise Http404
+    assignments = MilestoneReviewer.objects.filter(reviewer=request.user, milestone__batch__department__university=request.user.university).select_related("milestone", "team", "milestone__batch").order_by("milestone__deadline", "team__name")
+    rows = []
+    for assignment in assignments:
+        submission = _latest_submission(assignment.team, assignment.milestone)
+        rows.append({"assignment": assignment, "submission": submission, "review": Review.objects.filter(submission=submission).first() if submission else None})
+    return render(request, "core/reviewer_submissions.html", {"rows": rows})
+
+
+@login_required
+def review_submission(request, submission_id):
+    if request.user.role != User.Role.GUIDE:
+        raise Http404
+    submission = get_object_or_404(Submission.objects.select_related("team__batch__department", "milestone"), pk=submission_id, team__batch__department__university=request.user.university)
+    get_object_or_404(MilestoneReviewer, milestone=submission.milestone, team=submission.team, reviewer=request.user)
+    if _latest_submission(submission.team, submission.milestone).pk != submission.pk:
+        raise Http404
+    criteria = list(submission.milestone.criteria.all())
+    members = list(TeamMembership.objects.filter(team=submission.team).select_related("student").order_by("student__name"))
+    if request.method == "GET":
+        review = Review.objects.filter(submission=submission).first()
+        marks = {(mark.student_id, mark.criterion_id): mark for mark in CriterionMark.objects.filter(review=review)} if review else {}
+        score_rows = [{"student": member.student, "criterion": criterion, "mark": marks.get((member.student_id, criterion.pk))} for member in members for criterion in criteria]
+        return render(request, "core/review_submission.html", {"submission": submission, "criteria": criteria, "members": members, "review": review, "score_rows": score_rows})
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["GET", "POST"])
+    if submission.milestone.published_at:
+        return render(request, "core/review_submission.html", {"submission": submission, "criteria": criteria, "members": members, "error": "Published marks cannot be changed by a reviewer."}, status=400)
+    if not criteria or rubric_weight_total(submission.milestone) != Decimal("100.00"):
+        return render(request, "core/review_submission.html", {"submission": submission, "criteria": criteria, "members": members, "error": "The milestone rubric must have criteria whose weights total exactly 100%."}, status=400)
+    feedback = request.POST.get("feedback", "").strip()
+    if not feedback or len(feedback) > 10000:
+        return render(request, "core/review_submission.html", {"submission": submission, "criteria": criteria, "members": members, "error": "Written feedback is required and must be at most 10,000 characters."}, status=400)
+    submitted_marks = []
+    for member in members:
+        for criterion in criteria:
+            raw_score = request.POST.get(f"mark_{member.student_id}_{criterion.id}", "")
+            try:
+                score = Decimal(raw_score)
+            except (InvalidOperation, TypeError):
+                return render(request, "core/review_submission.html", {"submission": submission, "criteria": criteria, "members": members, "error": f"Enter a mark for {member.student.name}, criterion {criterion.name}."}, status=400)
+            if not score.is_finite() or score < 0 or score > criterion.max_marks:
+                return render(request, "core/review_submission.html", {"submission": submission, "criteria": criteria, "members": members, "error": f"Marks for {criterion.name} must be from 0 to {criterion.max_marks}."}, status=400)
+            submitted_marks.append((member.student, criterion, score))
+    with transaction.atomic():
+        locked_milestone = Milestone.objects.select_for_update().get(pk=submission.milestone_id)
+        if locked_milestone.published_at:
+            return render(request, "core/review_submission.html", {"submission": submission, "criteria": criteria, "members": members, "error": "Published marks cannot be changed by a reviewer."}, status=400)
+        review, _ = Review.objects.get_or_create(submission=submission, defaults={"reviewer": request.user, "feedback": feedback})
+        review.reviewer = request.user
+        review.feedback = feedback
+        review.save(update_fields=["reviewer", "feedback", "updated_at"])
+        for student, criterion, score in submitted_marks:
+            mark = CriterionMark.objects.filter(review=review, student=student, criterion=criterion).first()
+            old_score = mark.score if mark else None
+            if old_score == score:
+                continue
+            if mark:
+                mark.score = score
+                mark.updated_at = timezone.now()
+            else:
+                mark = CriterionMark(review=review, student=student, criterion=criterion, score=score)
+            mark.full_clean()
+            mark.save()
+            AuditEvent.objects.create(
+                university=submission.team.batch.department.university, actor=request.user,
+                event_type="mark.changed", object_type="criterion_mark", object_id=mark.pk,
+                details={"submission_id": submission.pk, "student_id": student.pk, "criterion_id": criterion.pk, "old_score": str(old_score) if old_score is not None else None, "new_score": str(score), "reason": "reviewer mark entry or revision"},
+            )
+    return redirect("review_submission", submission_id=submission.pk)
+
+
+@login_required
+def download_submission_file(request, file_id):
+    submission_file = get_object_or_404(SubmissionFile.objects.select_related("submission__team__batch__department", "submission__milestone"), pk=file_id)
+    team = submission_file.submission.team
+    if request.user.role == User.Role.STUDENT:
+        allowed = TeamMembership.objects.filter(team=team, student=request.user).exists()
+    elif request.user.role == User.Role.COORDINATOR:
+        allowed = team.batch.department_id in request.user.visible_departments().values_list("id", flat=True)
+    elif request.user.role == User.Role.GUIDE:
+        allowed = MilestoneReviewer.objects.filter(milestone=submission_file.submission.milestone, team=team, reviewer=request.user).exists()
+    else:
+        allowed = False
+    if not allowed or request.user.university_id != team.batch.department.university_id:
+        raise Http404
+    try:
+        stream = submission_file.file.open("rb")
+    except FileNotFoundError:
+        raise Http404
+    return FileResponse(stream, as_attachment=True, filename=submission_file.original_name)
+
+
+@login_required
+def coordinator_milestone_marks(request, milestone_id):
+    milestone = _owned_milestone(request, milestone_id)
+    if request.method != "GET":
+        return HttpResponseNotAllowed(["GET"])
+    teams = Team.objects.filter(batch=milestone.batch).prefetch_related("memberships__student").order_by("name")
+    rows = []
+    for team in teams:
+        submission = _latest_submission(team, milestone)
+        review = Review.objects.filter(submission=submission).first() if submission else None
+        team_rows = []
+        if review:
+            for member in team.memberships.all():
+                marks = list(CriterionMark.objects.filter(review=review, student=member.student).select_related("criterion").order_by("criterion__position"))
+                team_rows.append({"student": member.student, "marks": marks, "total": weighted_total(review, member.student, milestone)})
+        rows.append({"team": team, "submission": submission, "review": review, "student_rows": team_rows})
+    return render(request, "core/coordinator_milestone_marks.html", {"milestone": milestone, "rows": rows, "weight_total": rubric_weight_total(milestone)})
+
+
+@login_required
+def publish_milestone_marks(request, milestone_id):
+    milestone = _owned_milestone(request, milestone_id)
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    with transaction.atomic():
+        locked = Milestone.objects.select_for_update().get(pk=milestone.pk)
+        if locked.published_at:
+            return render(request, "core/coordinator_milestone_marks.html", {"milestone": locked, "error": "Marks have already been published."}, status=400)
+        if not locked.criteria.exists() or rubric_weight_total(locked) != Decimal("100.00"):
+            return render(request, "core/coordinator_milestone_marks.html", {"milestone": locked, "error": "Rubric criteria weights must total exactly 100%."}, status=400)
+        latest_submissions = []
+        for team in Team.objects.filter(batch=locked.batch):
+            latest = _latest_submission(team, locked)
+            if latest:
+                latest_submissions.append(latest)
+        if not latest_submissions:
+            return render(request, "core/coordinator_milestone_marks.html", {"milestone": locked, "error": "There are no submissions to publish."}, status=400)
+        for submission in latest_submissions:
+            if not MilestoneReviewer.objects.filter(milestone=locked, team=submission.team).exists():
+                return render(request, "core/coordinator_milestone_marks.html", {"milestone": locked, "error": f"{submission.team.name} has no reviewer assigned."}, status=400)
+            review = Review.objects.filter(submission=submission).first()
+            if not review or not review_is_complete(review):
+                return render(request, "core/coordinator_milestone_marks.html", {"milestone": locked, "error": f"{submission.team.name} has an incomplete review."}, status=400)
+        locked.published_at = timezone.now()
+        locked.published_by = request.user
+        locked.save(update_fields=["published_at", "published_by"])
+        AuditEvent.objects.create(university=locked.batch.department.university, actor=request.user, event_type="marks.published", object_type="milestone", object_id=locked.pk, details={"submission_count": len(latest_submissions)})
+    return redirect("coordinator_milestone_marks", milestone_id=milestone.pk)
+
+
+@login_required
+def lock_milestone_marks(request, milestone_id):
+    milestone = _owned_milestone(request, milestone_id)
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    with transaction.atomic():
+        locked = Milestone.objects.select_for_update().get(pk=milestone.pk)
+        if not locked.published_at or locked.locked_at:
+            return render(request, "core/coordinator_milestone_marks.html", {"milestone": locked, "error": "Publish marks before locking them; locked marks cannot be locked again."}, status=400)
+        locked.locked_at = timezone.now()
+        locked.locked_by = request.user
+        locked.save(update_fields=["locked_at", "locked_by"])
+        AuditEvent.objects.create(university=locked.batch.department.university, actor=request.user, event_type="marks.locked", object_type="milestone", object_id=locked.pk)
+    return redirect("coordinator_milestone_marks", milestone_id=milestone.pk)
+
+
+@login_required
+def coordinator_change_mark(request, submission_id):
+    if request.user.role != User.Role.COORDINATOR:
+        raise Http404
+    submission = get_object_or_404(Submission.objects.select_related("milestone", "team__batch__department"), pk=submission_id, team__batch__department__in=request.user.visible_departments())
+    latest = _latest_submission(submission.team, submission.milestone)
+    if not latest or latest.pk != submission.pk:
+        raise Http404
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    try:
+        student_id = int(request.POST.get("student_id", ""))
+        criterion_id = int(request.POST.get("criterion_id", ""))
+        score = Decimal(request.POST.get("score", ""))
+    except (TypeError, ValueError, InvalidOperation):
+        return render(request, "core/coordinator_milestone_marks.html", {"milestone": submission.milestone, "error": "Enter a valid student, criterion, and mark."}, status=400)
+    reason = request.POST.get("reason", "").strip()
+    with transaction.atomic():
+        locked_milestone = Milestone.objects.select_for_update().get(pk=submission.milestone_id)
+        mark = get_object_or_404(CriterionMark.objects.select_for_update().select_related("criterion", "student"), review__submission=submission, student_id=student_id, criterion_id=criterion_id)
+        if not score.is_finite() or score < 0 or score > mark.criterion.max_marks:
+            return render(request, "core/coordinator_milestone_marks.html", {"milestone": locked_milestone, "error": f"Mark must be from 0 to {mark.criterion.max_marks}."}, status=400)
+        if (locked_milestone.published_at or locked_milestone.locked_at) and not reason:
+            return render(request, "core/coordinator_milestone_marks.html", {"milestone": locked_milestone, "error": "A written reason is required to change published or locked marks."}, status=400)
+        old_score = mark.score
+        if old_score != score:
+            mark.score = score
+            mark.full_clean()
+            mark.save(update_fields=["score", "updated_at"])
+            AuditEvent.objects.create(
+                university=submission.team.batch.department.university, actor=request.user,
+                event_type="mark.changed", object_type="criterion_mark", object_id=mark.pk,
+                details={"submission_id": submission.pk, "student_id": student_id, "criterion_id": criterion_id, "old_score": str(old_score), "new_score": str(score), "reason": reason or None},
+            )
+    return redirect("coordinator_milestone_marks", milestone_id=submission.milestone_id)
 
 
 @login_required

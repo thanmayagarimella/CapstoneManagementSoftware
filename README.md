@@ -32,3 +32,6 @@ Run the test suite with `$env:DJANGO_TEST_SQLITE = "true"; pytest` for the local
 - Phase 1: tenant foundation complete.
 - Phase 2: batches, roster import, and teams complete.
 - Phase 3: topic proposals, guide preferences, assignment, and decisions complete.
+- Phase 4: milestones, private versioned submissions, reviews, rubric marks, publishing, and locking complete.
+
+Milestone rubric weights must total 100%. A student's weighted total is `milestone maximum × Σ((criterion score ÷ criterion maximum) × (criterion weight ÷ 100))`. Each team has one reviewer per milestone. Private uploads accept PDF, DOCX, PPTX, or ZIP files, with a 20 MiB upper limit; each requirement can set a lower limit and accepted type. The app stores uploads outside static/media routes and serves them only through the permission-checked download view.

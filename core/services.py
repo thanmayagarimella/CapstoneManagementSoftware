@@ -1,11 +1,45 @@
 import csv
 import io
+from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
-from django.db.models import Q
+from django.db.models import Q, Sum
 
 from .models import Invite, User
+
+
+def rubric_weight_total(milestone):
+    total = milestone.criteria.aggregate(total=Sum("weight"))["total"]
+    return total or Decimal("0")
+
+
+def weighted_total(review, student, milestone):
+    from .models import CriterionMark
+
+    criteria = list(milestone.criteria.all())
+    if not criteria or rubric_weight_total(milestone) != Decimal("100.00"):
+        return None
+    marks = {mark.criterion_id: mark.score for mark in CriterionMark.objects.filter(review=review, student=student, criterion__milestone=milestone)}
+    if set(marks) != {criterion.pk for criterion in criteria}:
+        return None
+    total = sum(
+        (marks[criterion.pk] / criterion.max_marks) * (criterion.weight / Decimal("100")) * milestone.maximum_marks
+        for criterion in criteria
+    )
+    return total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def review_is_complete(review):
+    from .models import CriterionMark, TeamMembership
+
+    submission = review.submission
+    student_ids = set(TeamMembership.objects.filter(team=submission.team).values_list("student_id", flat=True))
+    criterion_ids = set(submission.milestone.criteria.values_list("id", flat=True))
+    if not student_ids or not criterion_ids:
+        return False
+    pairs = set(CriterionMark.objects.filter(review=review).values_list("student_id", "criterion_id"))
+    return pairs == {(student_id, criterion_id) for student_id in student_ids for criterion_id in criterion_ids}
 
 CSV_HEADERS = ["name", "email", "role", "roll_number"]
 MAX_CSV_BYTES = 2 * 1024 * 1024
