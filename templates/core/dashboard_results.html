@@ -1,0 +1,15 @@
+﻿<section id="dashboard-results" aria-live="polite">
+  <h2>Teams</h2>
+  {% for row in rows %}
+  <article>
+    <h3>{{ row.team.name }} <small>· {{ row.team.batch.department.name }} / {{ row.team.batch.name }}</small></h3>
+    <p><strong>{{ row.primary.label }}</strong> — {{ row.primary.reason }}</p>
+    <p>Waiting: {{ row.primary.days_waiting }} day{{ row.primary.days_waiting|pluralize }} · Next action: {{ row.primary.actor }}{% if row.next_deadline %} · Deadline: {{ row.next_deadline }}{% endif %}</p>
+    {% if row.statuses|length > 1 %}<h4>Other statuses</h4><ul>{% for status in row.statuses %}{% if not forloop.first %}<li>{{ status.label }} — {{ status.reason }} ({{ status.actor }}, waiting {{ status.days_waiting }} days)</li>{% endif %}{% endfor %}</ul>{% endif %}
+    <p>{% if user.role == "student" %}<a href="{% url 'team_milestones' row.team.id %}">Open team</a>{% elif user.role == "coordinator" %}<a href="{% url 'guide_assignment' row.team.id %}">Open team</a>{% elif user.role == "guide" %}<a href="{% url 'topic_decision' row.team.id %}">Open team</a>{% endif %}</p>
+    {% if user.role == "coordinator" or user.role == "guide" %}{% if row.primary.actor != "none" %}<form method="post" action="{% url 'remind_team' row.team.id %}">{% csrf_token %}<button>Send in-app and email reminder</button></form>{% endif %}{% endif %}
+  </article>
+  {% empty %}<p>No teams match these filters.</p>{% endfor %}
+  <h2>In-app reminders</h2>
+  <ul>{% for notification in notifications %}<li>{{ notification.reminder.message }}<form method="post" action="{% url 'read_notification' notification.id %}">{% csrf_token %}<button>Mark read</button></form></li>{% empty %}<li>No unread reminders.</li>{% endfor %}</ul>
+</section>

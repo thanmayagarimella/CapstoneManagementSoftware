@@ -1,1 +1,22 @@
-{% extends "core/base.html" %}{% block title %}Sign in{% endblock %}{% block content %}<h1>Sign in</h1>{% if messages %}{% for message in messages %}<p class="error">{{ message }}</p>{% endfor %}{% endif %}<form method="post">{% csrf_token %}<label for="email">Email</label><input id="email" type="email" name="email" required autocomplete="username"><label for="password">Password</label><input id="password" type="password" name="password" required autocomplete="current-password"><p><button>Sign in</button></p></form><p><a href="{% url 'register_university' %}">Register a university</a></p>{% endblock %}
+﻿{% extends "core/base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block content %}
+<h1>Sign in</h1>
+<form method="post">
+  {% csrf_token %}
+  {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+  <label for="email">Email</label>
+  <input id="email" type="email" name="email" required autocomplete="username">
+  <label for="password">Password</label>
+  <input id="password" type="password" name="password" required autocomplete="current-password">
+  <p><button>Sign in</button></p>
+</form>
+{% if demo_login_enabled %}
+<h2>Demo role logins</h2>
+<p>For the demo university only.</p>
+<form method="post" action="{% url 'demo_login' 'coordinator' %}">{% csrf_token %}<button>Enter as coordinator</button></form>
+<form method="post" action="{% url 'demo_login' 'guide' %}">{% csrf_token %}<button>Enter as guide</button></form>
+<form method="post" action="{% url 'demo_login' 'student' %}">{% csrf_token %}<button>Enter as student</button></form>
+{% endif %}
+<p><a href="{% url 'register_university' %}">Register a university</a></p>
+{% endblock %}

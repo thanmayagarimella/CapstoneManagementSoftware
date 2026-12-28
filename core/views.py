@@ -1,21 +1,27 @@
 import os
 import logging
+import hmac
+import ipaddress
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.core.mail import send_mail
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.contrib.auth.decorators import login_required
-from django.db import IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.db.models import Count, Max, Q
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseNotAllowed
+from django.utils.cache import patch_vary_headers
 from django.utils.dateparse import parse_datetime
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
-from .models import AuditEvent, Batch, BatchMembership, CriterionMark, Department, GuideAssignment, GuidePreference, InAppNotification, Invite, Milestone, MilestoneFileRequirement, MilestoneReviewer, Reminder, Review, RubricCriterion, Submission, SubmissionFile, Team, TeamInvitation, TeamMembership, TopicDecision, TopicProposal, University, User
+from .models import AuditEvent, Batch, BatchMembership, CriterionMark, Department, GuideAssignment, GuidePreference, InAppNotification, Invite, LoginThrottle, Milestone, MilestoneFileRequirement, MilestoneReviewer, Reminder, Review, RubricCriterion, Submission, SubmissionFile, Team, TeamInvitation, TeamMembership, TopicDecision, TopicProposal, University, User
 from .services import preview_roster_csv, review_is_complete, rubric_weight_total, weighted_total
 from .storage import private_storage
 from .validators import MAX_UPLOAD_BYTES, file_extension, validate_uploaded_file
@@ -25,17 +31,80 @@ from .status_rules import STATUS_PRIORITY, evaluate_team
 logger = logging.getLogger(__name__)
 
 
-def login_view(request):
+def healthz(request):
+    try:
+        connection.ensure_connection()
+    except DatabaseError:
+        return HttpResponse("unavailable", status=503, content_type="text/plain")
+    return HttpResponse("ok", content_type="text/plain")
+
+
+def login_view(request, admin_login=False):
+    next_url = request.POST.get("next", "") if request.method == "POST" else request.GET.get("next", "")
+    context = {"demo_login_enabled": settings.DEMO_LOGIN_ENABLED and not admin_login, "next": next_url}
     if request.method == "GET":
-        return render(request, "core/login.html")
+        return render(request, "core/login.html", context)
     if request.method != "POST":
         return HttpResponseNotAllowed(["GET", "POST"])
+    throttle_key = _login_throttle_key(request)
+    now = timezone.now()
+    LoginThrottle.objects.filter(updated_at__lt=now - timedelta(days=1)).delete()
+    if LoginThrottle.objects.filter(key_digest=throttle_key, blocked_until__gt=now).exists():
+        messages.error(request, "Too many sign-in attempts. Try again later.")
+        return render(request, "core/login.html", {"demo_login_enabled": settings.DEMO_LOGIN_ENABLED}, status=429)
     user = authenticate(request, username=request.POST.get("email", "").strip().lower(), password=request.POST.get("password", ""))
-    if user is None or (user.role != User.Role.PLATFORM_ADMIN and user.university.status != University.Status.APPROVED):
+    if user is None or (admin_login and not user.is_staff) or (user.role != User.Role.PLATFORM_ADMIN and user.university.status != University.Status.APPROVED):
+        _record_login_failure(throttle_key, now)
         messages.error(request, "Invalid credentials or university not yet approved.")
-        return render(request, "core/login.html", status=400)
+        return render(request, "core/login.html", context, status=400)
+    LoginThrottle.objects.filter(key_digest=throttle_key).delete()
     login(request, user)
+    if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        return redirect(next_url)
     return redirect("home")
+
+
+def _login_throttle_key(request):
+    remote_ip = request.META.get("REMOTE_ADDR", "")
+    if settings.LOGIN_RATE_LIMIT_TRUST_X_REAL_IP:
+        remote_ip = request.META.get("HTTP_X_REAL_IP", remote_ip)
+    try:
+        normalized_ip = ipaddress.ip_address(remote_ip).compressed
+    except ValueError:
+        normalized_ip = "unknown"
+    digest = hmac.new(settings.SECRET_KEY.encode("utf-8"), normalized_ip.encode("utf-8"), "sha256")
+    return digest.hexdigest()
+
+
+def _record_login_failure(key_digest, now):
+    window = timedelta(seconds=settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS)
+    with transaction.atomic():
+        row, _ = LoginThrottle.objects.get_or_create(
+            key_digest=key_digest,
+            defaults={"window_started_at": now, "attempt_count": 0},
+        )
+        row = LoginThrottle.objects.select_for_update().get(pk=row.pk)
+        if row.window_started_at <= now - window or (row.blocked_until and row.blocked_until <= now):
+            row.window_started_at = now
+            row.attempt_count = 1
+            row.blocked_until = None
+        else:
+            row.attempt_count += 1
+        if row.attempt_count >= settings.LOGIN_RATE_LIMIT_ATTEMPTS:
+            row.blocked_until = now + timedelta(seconds=settings.LOGIN_RATE_LIMIT_LOCK_SECONDS)
+        row.save(update_fields=["window_started_at", "attempt_count", "blocked_until", "updated_at"])
+
+
+def demo_login(request, role):
+    if not settings.DEMO_LOGIN_ENABLED or request.method != "POST" or role not in {User.Role.COORDINATOR, User.Role.GUIDE, User.Role.STUDENT}:
+        raise Http404
+    user = User.objects.filter(
+        role=role, is_active=True, university__is_demo=True, university__status=University.Status.APPROVED,
+    ).order_by("email").first()
+    if not user:
+        raise Http404
+    login(request, user)
+    return redirect("dashboard")
 
 
 @login_required
@@ -1002,11 +1071,15 @@ def dashboard(request):
     rows.sort(key=lambda row: (row["primary"].priority, -row["primary"].days_waiting, row["team"].name))
     notifications = InAppNotification.objects.filter(recipient=user, read_at__isnull=True).select_related("reminder", "reminder__team")[:10]
     status_choices = [(code, code.replace("_", " ").title()) for code in STATUS_PRIORITY]
-    return render(request, "core/dashboard.html", {
+    context = {
         "rows": rows, "batches": batches.order_by("department__name", "name"), "status_choices": status_choices,
         "selected_batch": batch_filter, "selected_status": status_filter, "selected_actor": actor_filter,
         "notifications": notifications,
-    })
+    }
+    template = "core/dashboard_results.html" if request.headers.get("HX-Request") == "true" else "core/dashboard.html"
+    response = render(request, template, context)
+    patch_vary_headers(response, ["HX-Request"])
+    return response
 
 
 @login_required

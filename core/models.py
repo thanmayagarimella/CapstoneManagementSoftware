@@ -27,9 +27,13 @@ class University(models.Model):
         REJECTED = "rejected", "Rejected"
 
     name = models.CharField(max_length=200, unique=True)
+    is_demo = models.BooleanField(default=False)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
     created_at = models.DateTimeField(auto_now_add=True)
     approved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["is_demo"], condition=Q(is_demo=True), name="only_one_demo_university")]
 
     def __str__(self):
         return self.name
@@ -270,6 +274,14 @@ class Reminder(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=["team", "sent_on"], name="one_reminder_per_team_per_day")]
         ordering = ["-sent_at"]
+
+
+class LoginThrottle(models.Model):
+    key_digest = models.CharField(max_length=64, unique=True)
+    window_started_at = models.DateTimeField()
+    attempt_count = models.PositiveSmallIntegerField(default=0)
+    blocked_until = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True, db_index=True)
 
 
 class InAppNotification(models.Model):

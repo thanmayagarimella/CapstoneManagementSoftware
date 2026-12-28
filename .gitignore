@@ -6,4 +6,5 @@ __pycache__/
 staticfiles/
 media/
 private_uploads/
+backups/
 .pytest_cache/
