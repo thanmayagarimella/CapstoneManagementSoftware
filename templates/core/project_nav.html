@@ -1,0 +1,6 @@
+<nav class="task-nav" aria-label="Project">
+  <a href="{% url 'batch_teams' team.batch_id %}">← Team workspace</a>
+  <a href="{% url 'topic_proposal' team.id %}" {% if active == "topic" %}aria-current="page"{% endif %}>Topic</a>
+  <a href="{% url 'guide_preferences' team.id %}" {% if active == "guide" %}aria-current="page"{% endif %}>Guide preferences</a>
+  <a href="{% url 'team_milestones' team.id %}" {% if active == "milestones" %}aria-current="page"{% endif %}>Milestones</a>
+</nav>

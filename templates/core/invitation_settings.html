@@ -1,0 +1,29 @@
+{% extends "core/workflow.html" %}
+{% block task_title %}Email settings{% endblock %}
+{% block path %}<nav class="task-nav"><a href="{% url 'create_invite' %}">← Invitations</a></nav>{% endblock %}
+{% block heading %}Invitation email settings{% endblock %}
+{% block instruction %}Changes apply to invitation emails for all coordinators at {{ user.university.name }}.{% endblock %}
+{% block task %}
+  <h2>Current sender</h2>
+  <p>{% if sender %}{{ sender.address }} · {{ sender.host }}{% else %}Application default{% endif %}</p>
+  {% if issue %}<p class="error">{{ issue }} You can still create links manually.</p>{% endif %}
+  {% if sender %}<form method="post">{% csrf_token %}<button name="host" value="default">Remove university sender and use default</button></form>{% endif %}
+  <h2>University sender</h2>
+  {% if can_store %}
+    <p>Use an account that supports SMTP password authentication. Ask the platform administrator to add your university’s server if it isn’t listed.</p>
+    <form method="post">
+      {% csrf_token %}
+      <label for="host">Email provider or SMTP server</label>
+      <select name="host" id="host">{% for host,label in hosts.items %}<option value="{{ host }}" {% if sender.host == host %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      <label for="port">Connection</label>
+      <select id="port" name="port"><option value="587">STARTTLS · 587</option><option value="465" {% if sender.port == 465 %}selected{% endif %}>SSL · 465</option></select>
+      <label for="address">Sender email</label>
+      <input type="email" name="address" id="address" value="{{ sender.address }}" required>
+      <label for="username">SMTP username, if different from sender email</label>
+      <input name="username" id="username" maxlength="254" value="{{ sender.username }}">
+      <label for="password">SMTP or app password</label>
+      <input type="password" name="password" id="password" autocomplete="new-password" required>
+      <button>Save university sender</button>
+    </form>
+  {% else %}<p>Ask the platform administrator to enable encrypted credential storage.</p>{% endif %}
+{% endblock %}

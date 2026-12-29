@@ -1,1 +1,10 @@
-{% extends "core/base.html" %}{% block content %}<h1>Join team {{ invitation.team.name }}</h1><p>Batch: {{ invitation.team.batch.name }}</p>{% if error %}<p class="error">{{ error }}</p>{% endif %}<form method="post">{% csrf_token %}<button>Accept team invitation</button></form>{% endblock %}
+{% extends "core/workflow.html" %}
+{% block task_title %}Join team {{ invitation.team.name }}{% endblock %}
+{% block path %}<nav class="task-nav" aria-label="Back"><a href="{% url 'student_batches'  %}">← My batches</a></nav>{% endblock %}
+{% block heading %}Join team {{ invitation.team.name }}{% endblock %}
+{% block instruction %}Confirm the team and batch before joining.{% endblock %}
+{% block task %}
+  <p>Batch: {{ invitation.team.batch.name }}</p>
+  <form method="post">{% csrf_token %}
+  <button>Accept team invitation</button></form>
+{% endblock %}

@@ -75,6 +75,9 @@ EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
 EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "true").lower() == "true"
 EMAIL_TIMEOUT = 10
+INVITE_BASE_URL = os.environ.get("INVITE_BASE_URL", "").strip().rstrip("/")
+INVITE_EMAIL_KEY = os.environ.get("INVITE_EMAIL_KEY", "")
+INVITE_SMTP_HOSTS = [h.strip().lower() for h in os.environ.get("INVITE_SMTP_HOSTS", "").split(",") if h.strip()]
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "capstone-noreply@localhost")
 SECURE_SSL_REDIRECT = os.environ.get("DJANGO_SECURE_SSL_REDIRECT", "false" if DEBUG else "true").lower() == "true"
 SESSION_COOKIE_SECURE = os.environ.get("DJANGO_SESSION_COOKIE_SECURE", "false" if DEBUG else "true").lower() == "true"

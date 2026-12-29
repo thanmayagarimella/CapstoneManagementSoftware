@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.urls import path
 
-from core import views
+from core import invitation_views, views
 
 urlpatterns = [
     path("healthz/", views.healthz, name="healthz"),
@@ -17,6 +17,9 @@ urlpatterns = [
     path("coordinator/departments/", views.department_list, name="department_list"),
     path("coordinator/batches/", views.batch_list, name="batch_list"),
     path("coordinator/invites/", views.create_invite, name="create_invite"),
+    path("coordinator/invites/settings/", invitation_views.email_settings, name="invitation_settings"),
+    path("coordinator/invites/history/", invitation_views.invitation_history, name="invitation_history"),
+    path("coordinator/invites/<int:pk>/replace/", invitation_views.replace_invitation, name="replace_invitation"),
     path("coordinator/batches/<int:batch_id>/import/", views.roster_import, name="roster_import"),
     path("coordinator/batches/<int:batch_id>/import/confirm/", views.confirm_roster_import, name="confirm_roster_import"),
     path("coordinator/batches/<int:batch_id>/teams/", views.coordinator_batch_teams, name="coordinator_batch_teams"),

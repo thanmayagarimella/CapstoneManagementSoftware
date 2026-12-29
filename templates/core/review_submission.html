@@ -1,1 +1,16 @@
-{% extends "core/base.html" %}{% block content %}<h1>Review {{ submission.team.name }} — {{ submission.milestone.name }} v{{ submission.version }}</h1>{% if error %}<p class="error">{{ error }}</p>{% endif %}<h2>Files</h2><ul>{% for file in submission.files.all %}<li><a href="{% url 'download_submission_file' file.id %}">{{ file.original_name }}</a></li>{% endfor %}</ul>{% if submission.milestone.published_at %}<p>Marks have been published; reviewers can no longer edit.</p>{% else %}<form method="post">{% csrf_token %}<h2>Per student, per criterion marks</h2>{% for row in score_rows %}<label>{{ row.student.name }} — {{ row.criterion.name }} (0–{{ row.criterion.max_marks }}, weight {{ row.criterion.weight }}%)</label><input type="number" name="mark_{{ row.student.id }}_{{ row.criterion.id }}" min="0" max="{{ row.criterion.max_marks }}" step="0.01" value="{% if row.mark %}{{ row.mark.score }}{% endif %}" required>{% endfor %}<label>Written feedback</label><textarea name="feedback" maxlength="10000" rows="8" required>{% if review %}{{ review.feedback }}{% endif %}</textarea><p><button>Save review</button></p></form>{% endif %}{% endblock %}
+{% extends "core/workflow.html" %}
+{% block task_title %}Review {{ submission.team.name }} — {{ submission.milestone.name }} v{{ submission.version }}{% endblock %}
+{% block path %}<nav class="task-nav" aria-label="Back"><a href="{% url 'reviewer_submissions'  %}">← Review queue</a></nav>{% endblock %}
+{% block heading %}Review {{ submission.team.name }} — {{ submission.milestone.name }} v{{ submission.version }}{% endblock %}
+{% block instruction %}Read the submitted files, score each student and leave feedback for the team.{% endblock %}
+{% block task %}
+  <h2>Files</h2>
+  <ul>{% for file in submission.files.all %}<li><a href="{% url 'download_submission_file' file.id %}">{{ file.original_name }}</a></li>{% endfor %}</ul>{% if submission.milestone.published_at %}
+  <p>Marks have been published; reviewers can no longer edit.</p>{% else %}
+  <form method="post">{% csrf_token %}
+  <h2>Per student, per criterion marks</h2>{% for row in score_rows %}
+  <label for="mark_{{row.student.id}}_{{row.criterion.id}}">{{ row.student.name }} — {{ row.criterion.name }} (0–{{ row.criterion.max_marks }}, weight {{ row.criterion.weight }}%)</label><input type="number" id="mark_{{row.student.id}}_{{row.criterion.id}}" name="mark_{{ row.student.id }}_{{ row.criterion.id }}" min="0" max="{{ row.criterion.max_marks }}" step="0.01" value="{% if row.mark %}{{ row.mark.score }}{% endif %}" required>{% endfor %}
+  <label for="feedback">Written feedback</label><textarea id="feedback" name="feedback" maxlength="10000" rows="8" required>{% if review %}{{ review.feedback }}{% endif %}</textarea>
+  <p>
+  <button>Save review</button></p></form>{% endif %}
+{% endblock %}

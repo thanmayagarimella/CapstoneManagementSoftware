@@ -27,6 +27,16 @@ The screenshots show the app's rendered templates with fictional demo data.
 
 ## Local setup
 
+For a separate temporary demo, [deploy the free-demo branch on Render](https://render.com/deploy?repo=https://github.com/thanmayagarimella/CapstoneManagementSoftware/tree/free-demo). Check that both resources show the free plan before applying. Open the service's Environment tab and use the generated `DEMO_ACCESS_PASSWORD` with any of these fictional accounts:
+
+- Coordinator — `coordinator@demo.capstone.test`
+- Guide — `guide.one@demo.capstone.test`
+- Student — `student.01@demo.capstone.test`
+
+Use test data only. The free database expires after 30 days and uploads are temporary. In this preview, create a link and choose **Open email draft** to send it through your mail app. Automatic SMTP delivery is disabled on this host.
+
+### Run locally
+
 ```powershell
 py -3.13 -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -44,6 +54,18 @@ python manage.py runserver
 University registration creates a pending coordinator account. A platform admin approves the university before that coordinator can sign in. Coordinators manage only their assigned departments.
 
 Run the test suite with `$env:DJANGO_TEST_SQLITE = "true"; pytest`. PostgreSQL uses `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, and `POSTGRES_PORT`. In non-debug mode, `DJANGO_SECRET_KEY` is required. SQLite mode is intended for tests only.
+
+## Invitation email
+
+Coordinators can create manual links or send individual and Excel invitations from Invitations.
+The web process and the delivery worker must share the database and environment.
+
+1. Set `INVITE_BASE_URL` to the public HTTPS address of this app. Add its hostname to `DJANGO_ALLOWED_HOSTS`. Links on localhost only work on the same computer.
+2. For the application sender, set `DJANGO_EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend`, `DEFAULT_FROM_EMAIL`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USE_TLS`, `EMAIL_HOST_USER` and `EMAIL_HOST_PASSWORD`.
+3. To allow university SMTP settings, generate a Fernet key once with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` and store it securely as `INVITE_EMAIL_KEY`. Keep the same key across restarts. If it is lost, coordinators must re-enter their SMTP credentials. Add trusted university SMTP hostnames to `INVITE_SMTP_HOSTS` as a comma-separated list. Gmail and Microsoft 365 are listed by default. Provider accounts must allow SMTP password or app-password authentication. OAuth-only accounts require a compatible relay.
+4. Apply migrations. Compose starts the invitations worker. For a manual deployment run `python manage.py send_invitations --watch` alongside the app. A single run without `--watch` drains pending messages.
+
+Email settings are shared by coordinators at the same university. Queued emails use the sender configured at delivery time. Invitation history shows whether the SMTP server accepted each message. Replacing an invitation invalidates its previous link.
 
 ## Demo data
 

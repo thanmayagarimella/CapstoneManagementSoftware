@@ -1,0 +1,14 @@
+{% extends "core/base.html" %}
+
+{% block content %}
+<div class="auth-card">
+  <section class="auth-story" aria-label="About Capstone Project Office">
+    <a class="auth-brand" href="{% url 'login' %}"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M7 22.5V13l9-5 9 5v9.5M11 20v-5.5l5-2.8 5 2.8V20M13.2 25v-4.5h5.6V25"/></svg></span>Capstone Project Office</a>
+    <div class="auth-story-copy"><p class="eyebrow">Capstone workspace</p><h2>From proposal to final review.</h2><p>Form a team, agree on a topic and track every submission and review.</p></div>
+    <div class="auth-promise"><span class="auth-promise-mark" aria-hidden="true">✓</span>Students, guides and coordinators</div>
+  </section>
+  <section class="auth-form-side">
+    {% block account %}{% endblock %}
+  </section>
+</div>
+{% endblock %}

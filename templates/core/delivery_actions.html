@@ -1,0 +1,6 @@
+{% if issue %}
+  <p>{{ issue }} <a href="{% url 'invitation_settings' %}">Email settings</a></p>
+{% else %}
+  <button name="delivery" value="email">Send {% if ready %}{{ ready }} {% endif %}invitation{{ ready|default:1|pluralize }} by email</button>
+{% endif %}
+<button name="delivery" value="manual">Create link{{ ready|default:1|pluralize }} only</button>

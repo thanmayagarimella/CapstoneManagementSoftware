@@ -1,1 +1,10 @@
-{% extends "core/base.html" %}{% block content %}<h1>Universities</h1><ul>{% for university in universities %}<li>{{ university.name }} — {{ university.get_status_display }}{% if university.status == "pending" %}<form method="post" action="{% url 'approve_university' university.id %}">{% csrf_token %}<button>Approve</button></form>{% endif %}</li>{% empty %}<li>No registrations.</li>{% endfor %}</ul>{% endblock %}
+{% extends "core/workflow.html" %}
+{% block task_title %}Universities{% endblock %}
+{% block path %}{% endblock %}
+{% block heading %}Universities{% endblock %}
+{% block instruction %}Review pending university registrations to activate their coordinator accounts.{% endblock %}
+{% block task %}
+  <ul>{% for university in universities %}<li>{{ university.name }} — {{ university.get_status_display }}{% if university.status == "pending" %}
+  <form method="post" action="{% url 'approve_university' university.id %}">{% csrf_token %}
+  <button>Approve</button></form>{% endif %}</li>{% empty %}<li>No registrations.</li>{% endfor %}</ul>
+{% endblock %}

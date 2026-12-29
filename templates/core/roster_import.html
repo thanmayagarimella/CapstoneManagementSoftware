@@ -1,1 +1,28 @@
-{% extends "core/base.html" %}{% block content %}<h1>Import roster: {{ batch.name }}</h1><p>CSV header: <code>name,email,role,roll_number</code>. Role is student or guide. Student roll numbers are required. Maximum 500 rows and 2 MiB. This creates pending invites; accounts join the batch when invitees accept.</p>{% if error %}<p class="error">{{ error }}</p>{% endif %}<form method="post" enctype="multipart/form-data">{% csrf_token %}<label for="file">CSV file</label><input id="file" type="file" name="file" accept=".csv,text/csv" required><p><button>Preview import</button></p></form>{% endblock %}
+{% extends "core/workflow.html" %}
+{% load static %}
+{% block task_title %}Excel invitations · {{ batch.name }}{% endblock %}
+{% block path %}<nav class="task-nav" aria-label="Back"><a href="{% url 'create_invite' %}">← Invitations</a></nav>{% endblock %}
+{% block heading %}Invite to {{ batch.name }}{% endblock %}
+{% block instruction %}Step 1 of 3 · {{ batch.department.name }} · Upload your roster to preview invitations.{% endblock %}
+{% block task %}
+  <h2>Students and guides</h2>
+  <p><a href="{% static 'core/invitations.xlsx' %}" download>Download Excel template ↓</a></p>
+  <p>Enter one person per row. Choose student or guide in the Role column. Keep roll numbers as text to preserve leading zeros.</p>
+  <div class="table-scroll">
+    <table aria-label="Example rows">
+      <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Roll number</th></tr></thead>
+      <tbody>
+        <tr><td>Anika Rao</td><td>anika@example.edu</td><td>student</td><td>00124</td></tr>
+        <tr><td>Dev Shah</td><td>dev@example.edu</td><td>guide</td><td>Optional</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <form method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    <label for="file">Completed roster</label>
+    <input id="file" type="file" name="file" accept=".xlsx,.csv" required aria-describedby="file-help">
+    <p id="file-help">Excel (.xlsx) or CSV · Up to 500 people and 2 MiB. Roll numbers are required for students.</p>
+    <details><summary>CSV format</summary><p>Save as UTF-8 with the header <code>name,email,role,roll_number</code>.</p></details>
+    <button>Preview invitations</button>
+  </form>
+{% endblock %}

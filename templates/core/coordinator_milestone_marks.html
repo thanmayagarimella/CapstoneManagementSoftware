@@ -1,1 +1,25 @@
-{% extends "core/base.html" %}{% block content %}<h1>Review marks: {{ milestone.name }}</h1>{% if error %}<p class="error">{{ error }}</p>{% endif %}<p>Rubric weights: {{ weight_total }} / 100. Published: {{ milestone.published_at|default:"No" }}. Locked: {{ milestone.locked_at|default:"No" }}.</p>{% for row in rows %}<section><h2>{{ row.team.name }}</h2>{% if row.submission %}<p>Latest submission v{{ row.submission.version }}{% if row.submission.is_late %} — late{% endif %}. {% if row.review %}Review received{% else %}Review pending{% endif %}</p>{% if row.review %}<p>Feedback: {{ row.review.feedback|linebreaksbr }}</p>{% for student_row in row.student_rows %}<h3>{{ student_row.student.name }} — weighted total {% if student_row.total != None %}{{ student_row.total }}{% else %}incomplete{% endif %} / {{ milestone.maximum_marks }}</h3><ul>{% for mark in student_row.marks %}<li>{{ mark.criterion.name }}: {{ mark.score }} / {{ mark.criterion.max_marks }} ({{ mark.criterion.weight }}%)<form method="post" action="{% url 'coordinator_change_mark' row.submission.id %}">{% csrf_token %}<input type="hidden" name="student_id" value="{{ student_row.student.id }}"><input type="hidden" name="criterion_id" value="{{ mark.criterion.id }}"><label>Correct mark</label><input type="number" name="score" min="0" max="{{ mark.criterion.max_marks }}" step="0.01" value="{{ mark.score }}" required><label>Reason (required after publication)</label><input name="reason" maxlength="2000"><button>Save mark</button></form></li>{% endfor %}</ul>{% endfor %}{% endif %}{% else %}<p>No submission.</p>{% endif %}</section>{% empty %}<p>No teams in this batch.</p>{% endfor %}{% if not milestone.published_at %}<form method="post" action="{% url 'publish_milestone_marks' milestone.id %}">{% csrf_token %}<button>Publish marks</button></form>{% elif not milestone.locked_at %}<form method="post" action="{% url 'lock_milestone_marks' milestone.id %}">{% csrf_token %}<button>Lock published marks</button></form>{% endif %}{% endblock %}
+{% extends "core/workflow.html" %}
+{% block task_title %}Review marks: {{ milestone.name }}{% endblock %}
+{% block path %}<nav class="task-nav" aria-label="Back"><a href="{% url 'milestone_list' milestone.batch_id %}">← Milestones</a></nav>{% endblock %}
+{% block heading %}Review marks: {{ milestone.name }}{% endblock %}
+{% block instruction %}Check the latest review for each team before releasing marks to students.{% endblock %}
+{% block task %}
+  <p>Rubric weights: {{ weight_total }} / 100. Published: {{ milestone.published_at|default:"No" }}. Locked: {{ milestone.locked_at|default:"No" }}.</p>{% for row in rows %}
+  <section>
+  <h2>{{ row.team.name }}</h2>{% if row.submission %}
+  <p>Latest submission v{{ row.submission.version }}{% if row.submission.is_late %} — late{% endif %}. {% if row.review %}Review received{% else %}Review pending{% endif %}</p>{% if row.review %}
+  <p>Feedback: {{ row.review.feedback|linebreaksbr }}</p>{% for student_row in row.student_rows %}
+  <h3>{{ student_row.student.name }} — weighted total {% if student_row.total != None %}{{ student_row.total }}{% else %}incomplete{% endif %} / {{ milestone.maximum_marks }}</h3>
+  <ul>{% for mark in student_row.marks %}<li>{{ mark.criterion.name }}: {{ mark.score }} / {{ mark.criterion.max_marks }} ({{ mark.criterion.weight }}%)
+  <details><summary>Correct mark</summary>
+  <form method="post" action="{% url 'coordinator_change_mark' row.submission.id %}">{% csrf_token %}<input type="hidden" name="student_id" value="{{ student_row.student.id }}"><input type="hidden" name="criterion_id" value="{{ mark.criterion.id }}">
+  <label for="score-{{student_row.student.id}}-{{mark.criterion.id}}">Correct mark</label><input type="number" id="score-{{student_row.student.id}}-{{mark.criterion.id}}" name="score" min="0" max="{{ mark.criterion.max_marks }}" step="0.01" value="{{ mark.score }}" required>
+  <label for="reason-{{student_row.student.id}}-{{mark.criterion.id}}">Reason (required after publication)</label><input id="reason-{{student_row.student.id}}-{{mark.criterion.id}}" name="reason" maxlength="2000">
+  <button>Save mark</button></form></details></li>{% endfor %}</ul>{% endfor %}{% endif %}{% else %}
+  <p>No submission.</p>{% endif %}</section>{% empty %}
+  <p>No teams in this batch.</p>{% endfor %}{% if not milestone.published_at %}
+  <form method="post" action="{% url 'publish_milestone_marks' milestone.id %}">{% csrf_token %}
+  <button>Publish marks</button></form>{% elif not milestone.locked_at %}
+  <form method="post" action="{% url 'lock_milestone_marks' milestone.id %}">{% csrf_token %}
+  <button>Lock published marks</button></form>{% endif %}
+{% endblock %}

@@ -1,1 +1,12 @@
-{% extends "core/base.html" %}{% block content %}<h1>Your departments</h1>{% if error %}<p class="error">{{ error }}</p>{% endif %}<ul>{% for department in departments %}<li>{{ department.name }}</li>{% empty %}<li>No departments yet.</li>{% endfor %}</ul><h2>Add department</h2><form method="post">{% csrf_token %}<label>Name</label><input name="name" required><button>Add</button></form><p><a href="{% url 'batch_list' %}">Manage batches</a> · <a href="{% url 'create_invite' %}">Create invite</a></p>{% endblock %}
+﻿{% extends "core/base.html" %}
+{% block title %}Departments · Capstone{% endblock %}
+{% block content %}
+<header class="page-heading"><div class="page-heading-copy"><p class="eyebrow">University structure</p><h1>Your departments</h1><p>Keep each academic unit and its capstone cycles organized in one place.</p></div></header>
+{% if error %}<div class="flash-message flash-error" role="alert"><span class="flash-dot"></span>{{ error }}</div>{% endif %}
+<div class="management-grid">
+  <section class="surface management-panel"><header class="section-heading"><div><h2>Managed departments</h2><p>Departments within your coordinator scope.</p></div><span class="section-count">{{ departments|length }}</span></header>
+    <div class="record-list">{% for department in departments %}<article class="record-card"><div class="record-heading"><span class="record-mark" aria-hidden="true">{{ department.name|slice:":1"|upper }}</span><div><h3>{{ department.name }}</h3><p>Academic department</p></div></div><div class="record-actions"><a href="{% url 'batch_list' %}">Manage batches</a><a href="{% url 'create_invite' %}">Invite users</a></div></article>{% empty %}<div class="empty-state"><div><span class="empty-state-mark" aria-hidden="true">＋</span><h3>No departments yet</h3><p>Add a department to begin setting up cohorts.</p></div></div>{% endfor %}</div>
+  </section>
+  <section class="surface management-panel"><header class="section-heading"><div><h2>Add a department</h2><p>Give the new unit a clear name.</p></div></header><form class="management-form" method="post">{% csrf_token %}<label for="department-name">Department name</label><input id="department-name" name="name" required maxlength="160" placeholder="e.g. Computer Science"><button>Add department</button></form></section>
+</div>
+{% endblock %}

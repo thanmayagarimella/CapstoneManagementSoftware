@@ -1,1 +1,17 @@
-{% extends "core/base.html" %}{% block content %}<h1>Join {{ invite.university.name }}</h1><p>Invite for {{ invite.email }} as {{ invite.get_role_display }}.</p>{% if error %}<p class="error">{{ error }}</p>{% endif %}<form method="post">{% csrf_token %}<label>Name</label><input name="name" required><label>Password</label><input type="password" name="password" required autocomplete="new-password"><p><button>Accept invite</button></p></form>{% endblock %}
+{% extends "core/account.html" %}
+{% block title %}Join {{ invite.university.name }} · Capstone{% endblock %}
+{% block account %}
+  <p class="eyebrow">Account setup</p>
+  <h1>Join {{ invite.university.name }}</h1>
+  <p class="auth-intro">You’ve been invited as {{ invite.get_role_display }} using {{ invite.email }}.</p>
+  {% if error %}<div role="alert" class="flash-message flash-error">{{ error }}</div>{% endif %}
+  <form class="auth-form" method="post">
+    {% csrf_token %}
+    <label for="name">Your name</label>
+    <input id="name" name="name" type="text" autocomplete="name" value="{{ request.POST.name }}" required>
+    <label for="password">Create password</label>
+    <input id="password" name="password" type="password" autocomplete="new-password" required>
+    <button class="auth-submit">Accept invite</button>
+  </form>
+  <p class="auth-footer"><a href="{% url 'login' %}">← Back to sign in</a></p>
+{% endblock %}

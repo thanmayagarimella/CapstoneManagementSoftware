@@ -26,6 +26,7 @@ class DashboardStatus:
     priority: int
     recipient_ids: tuple[int, ...] = ()
     deadline: object | None = None
+    milestone_id: int | None = None
 
 
 STATUS_PRIORITY = {
@@ -123,19 +124,20 @@ def evaluate_team(team, *, now=None):
         milestone, days_waiting = max(overdue_submissions, key=lambda item: item[1])
         statuses.append(DashboardStatus(
             "submission_overdue", "Submission overdue", f"{milestone.name} passed its deadline without a team submission.",
-            "students", days_waiting, STATUS_PRIORITY["submission_overdue"], students, milestone.deadline,
+            "students", days_waiting, STATUS_PRIORITY["submission_overdue"], students, milestone.deadline, milestone.pk,
         ))
     if overdue_reviews:
         milestone, days_waiting, reviewer = max(overdue_reviews, key=lambda item: item[1])
         statuses.append(DashboardStatus(
             "review_overdue", "Review pending beyond the batch limit", f"{milestone.name} has waited beyond its review time limit.",
-            "reviewer", days_waiting, STATUS_PRIORITY["review_overdue"], (reviewer.pk,),
+            "reviewer", days_waiting, STATUS_PRIORITY["review_overdue"], (reviewer.pk,), milestone_id=milestone.pk,
         ))
     if missing_reviewer:
         milestone, days_waiting = max(missing_reviewer, key=lambda item: item[1])
         statuses.append(DashboardStatus(
             "no_guide_assigned", "No guide assigned", f"{milestone.name} has no reviewer assigned; a coordinator must assign one.",
             "coordinator", days_waiting, STATUS_PRIORITY["no_guide_assigned"], _coordinator_ids(team),
+            milestone_id=milestone.pk,
         ))
 
     merged = {}
@@ -146,6 +148,7 @@ def evaluate_team(team, *, now=None):
                 status.code, status.label, f"{current.reason} {status.reason}", status.actor,
                 max(current.days_waiting, status.days_waiting), min(current.priority, status.priority),
                 tuple(sorted(set(current.recipient_ids) | set(status.recipient_ids))), current.deadline or status.deadline,
+                current.milestone_id or status.milestone_id,
             )
         else:
             merged[status.code] = status

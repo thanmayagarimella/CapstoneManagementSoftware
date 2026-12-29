@@ -1,0 +1,15 @@
+{% extends "core/base.html" %}
+{% block title %}{% block task_title %}{% endblock %} · Capstone{% endblock %}
+{% block content %}
+{% block path %}{% endblock %}
+<header class="page-heading">
+  <div class="page-heading-copy">
+    <h1>{% block heading %}{% endblock %}</h1>
+    <p>{% block instruction %}{% endblock %}</p>
+  </div>
+</header>
+{% if error %}<div class="flash-message flash-error" role="alert">{{ error }}</div>{% endif %}
+<div class="surface task-body">
+  {% block task %}{% endblock %}
+</div>
+{% endblock %}

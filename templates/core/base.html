@@ -4,27 +4,65 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Capstone{% endblock %}</title>
-  <style>
-    body{font:16px system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem;color:#18212b}
-    main{border:1px solid #d8dee5;border-radius:.7rem;padding:1.25rem}
-    label{display:block;margin:.8rem 0 .25rem}
-    input,select,button{font:inherit;padding:.55rem;max-width:100%}
-    button{cursor:pointer}
-    a{color:#1459a6}
-    article{border-top:1px solid #d8dee5;padding:.5rem 0 1rem}
-    small{font-weight:400}
-    .error{color:#9d1c1c}
-    .message{background:#edf5ff;padding:.6rem}
-    @media(max-width:600px){body{margin:.5rem auto;padding:0 .5rem}main{padding:.8rem;border-radius:.45rem}select{width:100%}article form button{width:100%}}
-  </style>
+  <meta name="theme-color" content="#f5f7f8">
+  <title>{% block title %}Capstone · Project Office{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'core/css/app.css' %}">
   <script src="{% static 'core/js/htmx.min.js' %}" integrity="sha384-2OatzQy1H+Zd/IIrjr1TcuDGqLXeHhbooAyJY1KdQMKnr4LZ22k31GBLdYKHmVjg" crossorigin="anonymous"></script>
 </head>
-<body>
-  <main>
-    {% if user.is_authenticated %}<p>Signed in as {{ user.email }} · <a href="{% url 'dashboard' %}">Dashboard</a>{% if user.role == "guide" %} · <a href="{% url 'reviewer_submissions' %}">Review queue</a>{% endif %}</p><form method="post" action="{% url 'logout' %}">{% csrf_token %}<button>Sign out</button></form>{% endif %}
-    {% for message in messages %}<p class="message">{{ message }}</p>{% endfor %}
+<body class="{% if user.is_authenticated %}authenticated-layout{% else %}public-layout auth-layout{% endif %}">
+  {% if user.is_authenticated %}
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Main navigation">
+      <a class="brand" href="{% url 'home' %}" aria-label="Capstone Project Office home">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M7 22.5V13l9-5 9 5v9.5M11 20v-5.5l5-2.8 5 2.8V20M13.2 25v-4.5h5.6V25"/></svg></span>
+        <span class="brand-copy">Capstone<span>PROJECT OFFICE</span></span>
+      </a>
+
+      <div class="nav-caption">WORKSPACE</div>
+      <nav class="primary-nav">
+        {% if user.role == "platform_admin" %}
+        <a class="nav-link {% if request.resolver_match.url_name == 'university_list' %}is-active{% endif %}" href="{% url 'university_list' %}"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M3 21h18M5 21V8l7-4 7 4v13M9 21v-7h6v7M8 10h.01M12 10h.01M16 10h.01"/></svg></span><span>Universities</span></a>
+        {% elif user.role == "coordinator" %}
+        <a class="nav-link {% if request.resolver_match.url_name == 'dashboard' %}is-active{% endif %}" href="{% url 'dashboard' %}"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M4 13h7V4H4zM15 20h5v-7h-5zM15 9h5V4h-5zM4 20h7v-3H4z"/></svg></span><span>Overview</span></a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'department_list' %}is-active{% endif %}" href="{% url 'department_list' %}"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M3 21h18M5 21V8l7-4 7 4v13M9 21v-7h6v7M8 10h.01M12 10h.01M16 10h.01"/></svg></span><span>Departments</span></a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'batch_list' or batch or team or milestone %}is-active{% endif %}" href="{% url 'batch_list' %}"><span class="nav-icon"><svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="7" height="7" rx="1.5"/><rect x="13.5" y="4" width="7" height="7" rx="1.5"/><rect x="3.5" y="14" width="7" height="7" rx="1.5"/><rect x="13.5" y="14" width="7" height="7" rx="1.5"/></svg></span><span>Batches</span></a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'create_invite' or request.resolver_match.url_name == 'invitation_history' or request.resolver_match.url_name == 'invitation_settings' %}is-active{% endif %}" href="{% url 'create_invite' %}"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5zM4.5 7l7.5 6 7.5-6M12 16v-5m-2.5 2.5h5"/></svg></span><span>Invitations</span></a>
+        {% elif user.role == "guide" %}
+        <a class="nav-link {% if request.resolver_match.url_name == 'dashboard' %}is-active{% endif %}" href="{% url 'dashboard' %}"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M4 13h7V4H4zM15 20h5v-7h-5zM15 9h5V4h-5zM4 20h7v-3H4z"/></svg></span><span>Overview</span></a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'guide_teams' or assignment %}is-active{% endif %}" href="{% url 'guide_teams' %}"><span class="nav-icon"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 19v-1a5.5 5.5 0 0 1 11 0v1zM16 5.5a3 3 0 0 1 0 5.8M17 14a5 5 0 0 1 3.5 4.8V19H17"/></svg></span><span>My teams</span></a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'reviewer_submissions' or submission %}is-active{% endif %}" href="{% url 'reviewer_submissions' %}"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M7 3.5h7l4 4V20a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 7 20zM14 4v4h4M10 13h5M10 16.5h5"/></svg></span><span>Review queue</span></a>
+        {% else %}
+        <a class="nav-link {% if request.resolver_match.url_name == 'dashboard' %}is-active{% endif %}" href="{% url 'dashboard' %}"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M4 13h7V4H4zM15 20h5v-7h-5zM15 9h5V4h-5zM4 20h7v-3H4z"/></svg></span><span>Overview</span></a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'student_batches' or batch or team or invitation %}is-active{% endif %}" href="{% url 'student_batches' %}"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="m3 8 9-4 9 4-9 4zM5 9.5V16c0 1.5 3.1 3.5 7 3.5s7-2 7-3.5V9.5M21 8v7"/></svg></span><span>My batches</span></a>
+        {% endif %}
+      </nav>
+
+      <div class="sidebar-spacer"></div>
+      <div class="workspace-card">
+        <span class="workspace-orb" aria-hidden="true"></span>
+        <span class="workspace-copy"><strong>{% if user.university %}{{ user.university.name }}{% else %}Platform workspace{% endif %}</strong><small>{% if user.university.is_demo %}Demo workspace{% else %}University workspace{% endif %}</small></span>
+      </div>
+    </aside>
+
+    <div class="app-main">
+      <header class="topbar">
+        <div class="topbar-context"><span class="topbar-kicker">CAPSTONE MANAGEMENT</span><span class="topbar-divider">/</span><span>{% if user.role == "coordinator" %}Coordinator{% elif user.role == "guide" %}Guide{% elif user.role == "student" %}Student{% else %}Platform admin{% endif %} workspace</span></div>
+        <div class="account-menu">
+          <span class="account-avatar" aria-hidden="true">{{ user.name|slice:":1"|upper }}</span>
+          <span class="account-copy"><strong>{{ user.name }}</strong><small>{{ user.get_role_display }}</small></span>
+          <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="signout-button" aria-label="Sign out" title="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H10M14 8l4 4-4 4M18 12H9"/></svg></button></form>
+        </div>
+      </header>
+  {% endif %}
+  <main id="main" tabindex="-1" class="{% if user.is_authenticated %}page-content{% else %}public-main{% endif %}">
+    {% for message in messages %}<div class="flash-message {% if message.tags %}flash-{{ message.tags }}{% endif %}" role="status"><span class="flash-dot" aria-hidden="true"></span>{{ message }}</div>{% endfor %}
     {% block content %}{% endblock %}
   </main>
+  {% if user.is_authenticated %}
+      <footer class="app-footer"><span>Capstone Project Office</span><span>Keep every project moving.</span></footer>
+    </div>
+  </div>
+  {% endif %}
 </body>
 </html>

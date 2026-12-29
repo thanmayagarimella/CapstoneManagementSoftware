@@ -1,1 +1,18 @@
-{% extends "core/base.html" %}{% block content %}<h1>Topic review: {{ assignment.team.name }}</h1>{% if error %}<p class="error">{{ error }}</p>{% endif %}<p>Version {{ proposal.version }} — {{ proposal.get_status_display }}</p><h2>{{ proposal.title }}</h2><p>{{ proposal.abstract|linebreaksbr }}</p>{% if decision %}<h2>Your decision</h2><p>{{ decision.get_decision_display }} · {{ decision.created_at }}</p><p>{{ decision.comment|linebreaksbr }}</p>{% else %}<form method="post">{% csrf_token %}<label>Decision</label><select name="decision"><option value="approved">Approve</option><option value="changes_requested">Request changes</option><option value="rejected">Reject</option></select><label>Comment</label><textarea name="comment" maxlength="4000" rows="6" required></textarea><p><button>Submit decision</button></p></form>{% endif %}{% endblock %}
+{% extends "core/workflow.html" %}
+{% block task_title %}Topic review: {{ assignment.team.name }}{% endblock %}
+{% block path %}<nav class="task-nav" aria-label="Back"><a href="{% url 'guide_teams'  %}">← My teams</a></nav>{% endblock %}
+{% block heading %}Topic review: {{ assignment.team.name }}{% endblock %}
+{% block instruction %}Review the latest proposal and explain your decision to the team.{% endblock %}
+{% block task %}
+  <p>Version {{ proposal.version }} — {{ proposal.get_status_display }}</p>
+  <h2>{{ proposal.title }}</h2>
+  <p>{{ proposal.abstract|linebreaksbr }}</p>{% if decision %}
+  <h2>Your decision</h2>
+  <p>{{ decision.get_decision_display }} · {{ decision.created_at }}</p>
+  <p>{{ decision.comment|linebreaksbr }}</p>{% else %}
+  <form method="post">{% csrf_token %}
+  <label for="decision">Decision</label><select id="decision" name="decision"><option value="approved">Approve</option><option value="changes_requested">Request changes</option><option value="rejected">Reject</option></select>
+  <label for="comment">Comment</label><textarea id="comment" name="comment" maxlength="4000" rows="6" required>{{ request.POST.comment }}</textarea>
+  <p>
+  <button>Submit decision</button></p></form>{% endif %}
+{% endblock %}

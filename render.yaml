@@ -1,0 +1,32 @@
+databases:
+  - name: capstone-demo-db
+    plan: free
+    region: singapore
+    ipAllowList: []
+
+services:
+  - type: web
+    name: capstone-project-office-demo
+    runtime: docker
+    branch: free-demo
+    plan: free
+    region: singapore
+    healthCheckPath: /healthz/
+    dockerCommand: sh deploy/render-demo.sh
+    envVars:
+      - key: DJANGO_SETTINGS_MODULE
+        value: config.render_demo
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DEMO_ACCESS_PASSWORD
+        generateValue: true
+      - key: POSTGRES_HOST
+        fromDatabase: {name: capstone-demo-db, property: host}
+      - key: POSTGRES_PORT
+        fromDatabase: {name: capstone-demo-db, property: port}
+      - key: POSTGRES_DB
+        fromDatabase: {name: capstone-demo-db, property: database}
+      - key: POSTGRES_USER
+        fromDatabase: {name: capstone-demo-db, property: user}
+      - key: POSTGRES_PASSWORD
+        fromDatabase: {name: capstone-demo-db, property: password}

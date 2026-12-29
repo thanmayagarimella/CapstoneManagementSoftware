@@ -1,1 +1,12 @@
-{% extends "core/base.html" %}{% block content %}<h1>Invite to {{ team.name }}</h1>{% if error %}<p class="error">{{ error }}</p>{% endif %}{% if invite_url %}<p>Share this one-time invite: <a href="{{ invite_url }}">{{ invite_url }}</a></p>{% else %}<form method="post">{% csrf_token %}<label>Student email (must already be enrolled in this batch)</label><input type="email" name="email" required><button>Create team invite</button></form>{% endif %}{% endblock %}
+{% extends "core/workflow.html" %}
+{% block task_title %}Invite to {{ team.name }}{% endblock %}
+{% block path %}<nav class="task-nav" aria-label="Back"><a href="{% url 'batch_teams' team.batch_id %}">← Team workspace</a></nav>{% endblock %}
+{% block heading %}Invite to {{ team.name }}{% endblock %}
+{% block instruction %}Create a personal invitation for a student in this batch.{% endblock %}
+{% block task %}
+  {% if invite_url %}
+  <p>Share this one-time invite: <a href="{{ invite_url }}">{{ invite_url }}</a></p>{% else %}
+  <form method="post">{% csrf_token %}
+  <label for="email">Student email (must already be enrolled in this batch)</label><input type="email" id="email" name="email" required>
+  <button>Create team invite</button></form>{% endif %}
+{% endblock %}

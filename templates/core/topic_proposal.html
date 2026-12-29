@@ -1,1 +1,21 @@
-{% extends "core/base.html" %}{% block content %}<h1>Topic proposal: {{ team.name }}</h1>{% if error %}<p class="error">{{ error }}</p>{% endif %}{% if decision %}<h2>Guide feedback</h2><p>{{ decision.get_decision_display }} by {{ decision.guide.name }} · {{ decision.created_at }}</p><p>{{ decision.comment|linebreaksbr }}</p>{% endif %}<h2>Proposal history</h2><ol>{% for proposal in proposals %}<li>Version {{ proposal.version }} — {{ proposal.get_status_display }}<h3>{{ proposal.title }}</h3><p>{{ proposal.abstract|linebreaksbr }}</p><small>{{ proposal.submitted_at }}</small></li>{% empty %}<li>No proposal submitted.</li>{% endfor %}</ol>{% if not latest or latest.status == "changes_requested" or latest.status == "rejected" %}<h2>{% if latest %}Submit revised proposal{% else %}Submit proposal{% endif %}</h2><form method="post">{% csrf_token %}<label>Title</label><input name="title" maxlength="250" required><label>Abstract</label><textarea name="abstract" maxlength="10000" rows="8" required></textarea><p><button>Submit topic</button></p></form>{% endif %}{% endblock %}
+{% extends "core/workflow.html" %}
+{% block task_title %}Topic proposal: {{ team.name }}{% endblock %}
+{% block path %}{% include "core/project_nav.html" with active="topic" %}{% endblock %}
+{% block heading %}Topic proposal: {{ team.name }}{% endblock %}
+{% block instruction %}Submit a topic for review and check here for your guide’s feedback.{% endblock %}
+{% block task %}
+  {% if decision %}
+  <h2>Guide feedback</h2>
+  <p>{{ decision.get_decision_display }} by {{ decision.guide.name }} · {{ decision.created_at }}</p>
+  <p>{{ decision.comment|linebreaksbr }}</p>{% endif %}
+  <h2>Proposal history</h2>
+  <ol>{% for proposal in proposals %}<li>Version {{ proposal.version }} — {{ proposal.get_status_display }}
+  <h3>{{ proposal.title }}</h3>
+  <p>{{ proposal.abstract|linebreaksbr }}</p><small>{{ proposal.submitted_at }}</small></li>{% empty %}<li>No proposal submitted.</li>{% endfor %}</ol>{% if not latest or latest.status == "changes_requested" or latest.status == "rejected" %}
+  <h2>{% if latest %}Submit revised proposal{% else %}Submit proposal{% endif %}</h2>
+  <form method="post">{% csrf_token %}
+  <label for="title">Title</label><input id="title" name="title" value="{{ request.POST.title }}" maxlength="250" required>
+  <label for="abstract">Abstract</label><textarea id="abstract" name="abstract" maxlength="10000" rows="8" required>{{ request.POST.abstract }}</textarea>
+  <p>
+  <button>Submit topic</button></p></form>{% endif %}
+{% endblock %}

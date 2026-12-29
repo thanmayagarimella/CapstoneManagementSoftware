@@ -1,15 +1,41 @@
-﻿<section id="dashboard-results" aria-live="polite">
-  <h2>Teams</h2>
-  {% for row in rows %}
-  <article>
-    <h3>{{ row.team.name }} <small>· {{ row.team.batch.department.name }} / {{ row.team.batch.name }}</small></h3>
-    <p><strong>{{ row.primary.label }}</strong> — {{ row.primary.reason }}</p>
-    <p>Waiting: {{ row.primary.days_waiting }} day{{ row.primary.days_waiting|pluralize }} · Next action: {{ row.primary.actor }}{% if row.next_deadline %} · Deadline: {{ row.next_deadline }}{% endif %}</p>
-    {% if row.statuses|length > 1 %}<h4>Other statuses</h4><ul>{% for status in row.statuses %}{% if not forloop.first %}<li>{{ status.label }} — {{ status.reason }} ({{ status.actor }}, waiting {{ status.days_waiting }} days)</li>{% endif %}{% endfor %}</ul>{% endif %}
-    <p>{% if user.role == "student" %}<a href="{% url 'team_milestones' row.team.id %}">Open team</a>{% elif user.role == "coordinator" %}<a href="{% url 'guide_assignment' row.team.id %}">Open team</a>{% elif user.role == "guide" %}<a href="{% url 'topic_decision' row.team.id %}">Open team</a>{% endif %}</p>
-    {% if user.role == "coordinator" or user.role == "guide" %}{% if row.primary.actor != "none" %}<form method="post" action="{% url 'remind_team' row.team.id %}">{% csrf_token %}<button>Send in-app and email reminder</button></form>{% endif %}{% endif %}
-  </article>
-  {% empty %}<p>No teams match these filters.</p>{% endfor %}
-  <h2>In-app reminders</h2>
-  <ul>{% for notification in notifications %}<li>{{ notification.reminder.message }}<form method="post" action="{% url 'read_notification' notification.id %}">{% csrf_token %}<button>Mark read</button></form></li>{% empty %}<li>No unread reminders.</li>{% endfor %}</ul>
+<section id="dashboard-results" aria-live="polite">
+  <div class="surface team-list-panel">
+    <header class="section-heading"><div><h2>Teams and next actions</h2><p>Sorted by urgency, then by time waiting.</p></div><span class="section-count">{{ rows|length }}</span></header>
+    {% if rows %}
+      {% for row in rows %}
+      <article class="team-card">
+        <div class="team-identity">
+          <span class="team-avatar" aria-hidden="true">{{ row.team.name|slice:":1"|upper }}</span>
+          <div class="team-name-block">
+            <div class="team-title-row"><h3>{{ row.team.name }}</h3><span class="status-chip status-{{ row.primary.code }}">{{ row.primary.label }}</span></div>
+            <p class="team-subtitle">{{ row.team.batch.department.name }} <span aria-hidden="true">·</span> {{ row.team.batch.name }}</p>
+          </div>
+        </div>
+        <div class="team-actions">
+          <a class="team-open-link" href="{{ row.action_url }}">{{ row.action_label }} →</a>
+          {% if user.role == "coordinator" or user.role == "guide" %}{% if row.primary.actor != "none" %}<form method="post" action="{% url 'remind_team' row.team.id %}">{% csrf_token %}<button class="reminder-button">Send reminder</button></form>{% endif %}{% endif %}
+        </div>
+        <p class="team-reason">{{ row.primary.reason }}</p>
+        <div class="team-details"><span class="team-detail"><strong>Waiting</strong> {{ row.primary.days_waiting }} day{{ row.primary.days_waiting|pluralize }}</span><span class="team-detail"><strong>Next action</strong> {% if row.primary.actor == "none" %}None due{% else %}{{ row.primary.actor|title }}{% endif %}</span>{% if row.next_deadline %}<span class="team-detail"><strong>Deadline</strong> {{ row.next_deadline|date:"M j, Y · g:i A" }}</span>{% endif %}</div>
+        {% if row.statuses|length > 1 %}<div class="other-statuses" aria-label="Additional statuses">{% for status in row.statuses %}{% if not forloop.first %}<span class="status-chip status-{{ status.code }}">{{ status.label }}</span>{% endif %}{% endfor %}</div>{% endif %}
+      </article>
+      {% endfor %}
+    {% else %}
+      <div class="empty-state"><div>
+        {% if selected_batch or selected_status or selected_actor %}
+          <h3>No teams match these filters</h3><a href="{% url 'dashboard' %}">Clear filters</a>
+        {% elif user.role == "student" %}
+          <h3>Start with your batch</h3><p>Open your batch to create a team, or use a teammate’s invitation link to join theirs.</p><a href="{% url 'student_batches' %}">Find my batch</a>
+        {% elif user.role == "coordinator" %}
+          <h3>Set up your first teams</h3><p>Create a department, then add a batch and import its roster.</p><a href="{% url 'department_list' %}">Departments</a> · <a href="{% url 'batch_list' %}">Batches</a>
+        {% else %}
+          <h3>No assignments yet</h3><p>Your teams will appear when a coordinator assigns you as a guide or reviewer.</p>
+        {% endif %}
+      </div></div>
+    {% endif %}
+  </div>
+  <section class="surface notifications-panel">
+    <header class="section-heading"><div><h2>Recent reminders</h2><p>In-app updates waiting for your attention.</p></div><span class="section-count">{{ notifications|length }}</span></header>
+    <ul class="notification-list">{% for notification in notifications %}<li class="notification-item"><p>{{ notification.reminder.message }}</p><form method="post" action="{% url 'read_notification' notification.id %}">{% csrf_token %}<button>Mark read</button></form></li>{% empty %}<li class="notification-item"><p>You are all caught up. No unread reminders.</p></li>{% endfor %}</ul>
+  </section>
 </section>

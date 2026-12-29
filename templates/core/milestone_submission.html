@@ -1,1 +1,21 @@
-{% extends "core/base.html" %}{% block content %}<h1>{{ milestone.name }}: {{ team.name }}</h1><p>Deadline: {{ milestone.deadline }}. Maximum marks: {{ milestone.maximum_marks }}.</p>{% if error %}<p class="error">{{ error }}</p>{% endif %}<h2>Submission history</h2><ol>{% for submission in submissions %}<li>Version {{ submission.version }} — {{ submission.submitted_at }}{% if submission.is_late %} — <strong>Late</strong>{% endif %}<ul>{% for file in submission.files.all %}<li><a href="{% url 'download_submission_file' file.id %}">{{ file.original_name }}</a></li>{% endfor %}</ul></li>{% empty %}<li>No submissions yet.</li>{% endfor %}</ol>{% if not milestone.published_at %}<h2>Submit a new version</h2><form method="post" enctype="multipart/form-data">{% csrf_token %}{% for requirement in requirements %}<label>{{ requirement.name }}{% if requirement.required %} (required){% else %} (optional){% endif %}; {{ requirement.allowed_extensions|join:", " }}; max {{ requirement.max_size_bytes|filesizeformat }}</label><input type="file" name="requirement_{{ requirement.id }}" accept="{% for extension in requirement.allowed_extensions %}.{{ extension }}{% if not forloop.last %},{% endif %}{% endfor %}" {% if requirement.required %}required{% endif %}>{% empty %}<p>No files are required for this milestone.</p>{% endfor %}<button>Submit</button></form>{% else %}<h2>Your published marks</h2>{% if feedback %}<h3>Reviewer feedback</h3><p>{{ feedback|linebreaksbr }}</p>{% endif %}<ul>{% for mark in own_marks %}<li>{{ mark.criterion.name }}: {{ mark.score }} / {{ mark.criterion.max_marks }} (weight {{ mark.criterion.weight }}%)</li>{% empty %}<li>No marks available.</li>{% endfor %}</ul>{% if own_total != None %}<p><strong>Total: {{ own_total }} / {{ milestone.maximum_marks }}</strong></p>{% endif %}{% endif %}{% endblock %}
+{% extends "core/workflow.html" %}
+{% block task_title %}{{ milestone.name }}: {{ team.name }}{% endblock %}
+{% block path %}<nav class="task-nav" aria-label="Back"><a href="{% url 'team_milestones' team.id %}">← Team milestones</a></nav>{% endblock %}
+{% block heading %}{{ milestone.name }}: {{ team.name }}{% endblock %}
+{% block instruction %}{% if milestone.published_at %}Review your marks and feedback below.{% else %}Check the deadline and file requirements before uploading a new version.{% endif %}{% endblock %}
+{% block task %}
+  <p>Deadline: {{ milestone.deadline }}. Maximum marks: {{ milestone.maximum_marks }}.</p>
+  <h2>Submission history</h2>
+  <ol>{% for submission in submissions %}<li>Version {{ submission.version }} — {{ submission.submitted_at }}{% if submission.is_late %} — <strong>Late</strong>{% endif %}
+  <ul>{% for file in submission.files.all %}<li><a href="{% url 'download_submission_file' file.id %}">{{ file.original_name }}</a></li>{% endfor %}</ul></li>{% empty %}<li>No submissions yet.</li>{% endfor %}</ol>{% if not milestone.published_at %}
+  <h2>Submit a new version</h2>
+  <form method="post" enctype="multipart/form-data">{% csrf_token %}{% for requirement in requirements %}
+  <label for="requirement_{{requirement.id}}">{{ requirement.name }}{% if requirement.required %} (required){% else %} (optional){% endif %}; {{ requirement.allowed_extensions|join:", " }}; max {{ requirement.max_size_bytes|filesizeformat }}</label><input type="file" id="requirement_{{requirement.id}}" name="requirement_{{ requirement.id }}" accept="{% for extension in requirement.allowed_extensions %}.{{ extension }}{% if not forloop.last %},{% endif %}{% endfor %}" {% if requirement.required %}required{% endif %}>{% empty %}
+  <p>No files are required for this milestone.</p>{% endfor %}
+  <button>Submit</button></form>{% else %}
+  <h2>Your published marks</h2>{% if feedback %}
+  <h3>Reviewer feedback</h3>
+  <p>{{ feedback|linebreaksbr }}</p>{% endif %}
+  <ul>{% for mark in own_marks %}<li>{{ mark.criterion.name }}: {{ mark.score }} / {{ mark.criterion.max_marks }} (weight {{ mark.criterion.weight }}%)</li>{% empty %}<li>No marks available.</li>{% endfor %}</ul>{% if own_total != None %}
+  <p><strong>Total: {{ own_total }} / {{ milestone.maximum_marks }}</strong></p>{% endif %}{% endif %}
+{% endblock %}

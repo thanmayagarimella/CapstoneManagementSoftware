@@ -1,1 +1,31 @@
-{% extends "core/base.html" %}{% block content %}<h1>Batches</h1>{% if error %}<p class="error">{{ error }}</p>{% endif %}<ul>{% for batch in batches %}<li>{{ batch.department.name }} — {{ batch.name }} (teams {{ batch.min_team_size }}–{{ batch.max_team_size }}) · <a href="{% url 'roster_import' batch.id %}">Import roster</a> · <a href="{% url 'coordinator_batch_teams' batch.id %}">Teams</a> · <a href="{% url 'milestone_list' batch.id %}">Milestones</a></li>{% empty %}<li>No batches yet.</li>{% endfor %}</ul><h2>Create batch</h2><form method="post">{% csrf_token %}<label>Department</label><select name="department" required>{% for department in departments %}<option value="{{ department.id }}">{{ department.name }}</option>{% endfor %}</select><label>Batch name</label><input name="name" required maxlength="120"><label>Minimum team size</label><input type="number" name="min_team_size" value="2" min="1" max="50" required><label>Maximum team size</label><input type="number" name="max_team_size" value="5" min="1" max="50" required><label>Guide load limit</label><input type="number" name="guide_load_limit" value="5" min="1" max="100" required><label>Review time limit (days)</label><input type="number" name="review_time_limit_days" value="14" min="1" max="365" required><label>Late policy</label><select name="late_policy"><option value="accept_flag">Accept and flag as late</option><option value="reject">Reject late submissions</option></select><label>Word used for guide</label><input name="guide_label" value="Guide" maxlength="40" required><p><button>Create batch</button></p></form>{% endblock %}
+{% extends "core/base.html" %}
+{% block title %}Batches · Capstone{% endblock %}
+{% block content %}
+<header class="page-heading"><div class="page-heading-copy"><p class="eyebrow">Cycle setup</p><h1>Academic batches</h1><p>Set the boundaries and review cadence for each capstone cohort.</p></div></header>
+{% if error %}<div class="flash-message flash-error" role="alert"><span class="flash-dot"></span>{{ error }}</div>{% endif %}
+<div class="management-grid">
+  <section class="surface management-panel">
+    <header class="section-heading"><div><h2>Your batches</h2><p>Teams, milestones, and roster tools for each cohort.</p></div><span class="section-count">{{ batches|length }}</span></header>
+    <div class="record-list">
+      {% for batch in batches %}
+      <article class="record-card">
+        <div class="record-heading"><span class="record-mark" aria-hidden="true">{{ batch.name|slice:":2"|upper }}</span><div><h3>{{ batch.name }}</h3><p>{{ batch.department.name }}</p></div></div>
+        <div class="record-meta"><span>Teams of {{ batch.min_team_size }}–{{ batch.max_team_size }}</span><span>Guide limit {{ batch.guide_load_limit }}</span><span>{{ batch.get_late_policy_display }}</span></div>
+        <div class="record-actions"><a href="{% url 'roster_import' batch.id %}">Invite via Excel</a><a href="{% url 'coordinator_batch_teams' batch.id %}">View teams</a><a href="{% url 'milestone_list' batch.id %}">Milestones</a></div>
+      </article>
+      {% empty %}<div class="empty-state"><div><span class="empty-state-mark" aria-hidden="true">＋</span><h3>No batches yet</h3><p>Create a batch to start a capstone cycle.</p></div></div>{% endfor %}
+    </div>
+  </section>
+  <section class="surface management-panel">
+    <header class="section-heading"><div><h2>Create a batch</h2><p>Set your cohort's working rules.</p></div></header>
+    <form class="management-form" method="post">{% csrf_token %}
+      <label for="department">Department</label><select id="department" name="department" required>{% for department in departments %}<option value="{{ department.id }}">{{ department.name }}</option>{% endfor %}</select>
+      <label for="batch-name">Batch name</label><input id="batch-name" name="name" required maxlength="120" placeholder="e.g. Class of 2027">
+      <div class="form-grid"><label>Minimum team size<input type="number" name="min_team_size" value="2" min="1" max="50" required></label><label>Maximum team size<input type="number" name="max_team_size" value="5" min="1" max="50" required></label><label>Guide load limit<input type="number" name="guide_load_limit" value="5" min="1" max="100" required></label><label>Review limit (days)<input type="number" name="review_time_limit_days" value="14" min="1" max="365" required></label></div>
+      <label for="late-policy">Late submission policy</label><select id="late-policy" name="late_policy"><option value="accept_flag">Accept and flag as late</option><option value="reject">Reject late submissions</option></select>
+      <label for="guide-label">Word for guide</label><input id="guide-label" name="guide_label" value="Guide" maxlength="40" required>
+      <button>Create batch</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

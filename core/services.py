@@ -1,10 +1,13 @@
 import csv
 import io
+from zipfile import ZipFile
+from contextlib import closing
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db.models import Q, Sum
+from openpyxl import load_workbook
 
 from .models import Invite, User
 
@@ -41,33 +44,78 @@ def review_is_complete(review):
     pairs = set(CriterionMark.objects.filter(review=review).values_list("student_id", "criterion_id"))
     return pairs == {(student_id, criterion_id) for student_id in student_ids for criterion_id in criterion_ids}
 
-CSV_HEADERS = ["name", "email", "role", "roll_number"]
-MAX_CSV_BYTES = 2 * 1024 * 1024
-MAX_CSV_ROWS = 500
+ROSTER_HEADERS = ["name", "email", "role", "roll_number"]
+MAX_ROSTER_ROWS = 500
 
 
-def preview_roster_csv(upload, batch):
-    if upload.size > MAX_CSV_BYTES:
-        return [], "CSV exceeds the 2 MiB upload limit."
+def _excel_rows(upload):
+    with ZipFile(upload) as archive:
+        if len(archive.infolist()) > 200 or sum(item.file_size for item in archive.infolist()) > 12 * 1024 * 1024:
+            return [], "Workbook is too large. Copy the roster into a fresh template."
+    upload.seek(0)
+    with closing(load_workbook(upload, read_only=True, keep_links=False)) as book:
+        if len(book.worksheets) != 1:
+            return [], "Use one worksheet for all students and guides."
+        sheet = book.worksheets[0]
+        sheet.reset_dimensions()
+        records = []
+        for number, cells in enumerate(sheet.iter_rows(), 1):
+            if number > MAX_ROSTER_ROWS + 1:
+                return [], "Use only rows 2–501 for invitations."
+            values = [str(c.value).strip() if c.value is not None else "" for c in cells]
+            if any(values[4:]):
+                return [], f"Row {number} contains extra columns. Use only columns A–D."
+            if number == 1:
+                if [v.lower().replace(" ", "_") for v in values[:4]] != ROSTER_HEADERS:
+                    return [], "Use the template headers: Name, Email, Role, Roll number."
+                continue
+            if not any(values):
+                continue
+            record = dict(zip(ROSTER_HEADERS, values))
+            if any(c.data_type in {"f", "e"} for c in cells):
+                record["error"] = "Replace formulas or Excel errors with plain values."
+            records.append((number, record))
+    return records, None
+
+
+def preview_roster(upload, batch):
+    if upload.size > 2 * 1024 * 1024:
+        return [], "Roster exceeds the 2 MiB upload limit."
+    if upload.name.lower().endswith(".xlsx"):
+        try:
+            records, error = _excel_rows(upload)
+        except Exception:
+            # Invalid ZIP, XML and workbook metadata raise different parser errors.
+            return [], "Cannot read this workbook. Save an unencrypted .xlsx file using the template."
+        if error:
+            return [], error
+        return _validate_roster(records, batch)
+    if not upload.name.lower().endswith(".csv"):
+        return [], "Choose an Excel (.xlsx) or CSV file."
     try:
         text = upload.read().decode("utf-8-sig")
+        reader = csv.DictReader(io.StringIO(text, newline=""), strict=True)
+        if reader.fieldnames != ROSTER_HEADERS:
+            return [], "Header must be exactly: name,email,role,roll_number."
+        return _validate_roster(enumerate(reader, start=2), batch)
     except UnicodeDecodeError:
         return [], "CSV must be UTF-8 encoded."
-    reader = csv.DictReader(io.StringIO(text, newline=""), strict=True)
-    if reader.fieldnames != CSV_HEADERS:
-        return [], "Header must be exactly: name,email,role,roll_number."
+    except csv.Error:
+        return [], "Cannot read this CSV. Check the quotes and column separators."
 
+
+def _validate_roster(records, batch):
     rows = []
-    for row_number, raw in enumerate(reader, start=2):
-        if len(rows) >= MAX_CSV_ROWS:
-            return [], f"CSV may contain at most {MAX_CSV_ROWS} data rows."
+    for row_number, raw in records:
+        if len(rows) >= MAX_ROSTER_ROWS:
+            return [], f"Roster may contain at most {MAX_ROSTER_ROWS} data rows."
         row = {
             "row_number": row_number,
             "name": (raw.get("name") or "").strip(),
             "email": (raw.get("email") or "").strip().lower(),
             "role": (raw.get("role") or "").strip().lower(),
             "roll_number": (raw.get("roll_number") or "").strip(),
-            "errors": [],
+            "errors": [raw["error"]] if raw.get("error") else [],
         }
         if None in raw:
             row["errors"].append("Row contains more columns than the CSV header.")
@@ -87,7 +135,7 @@ def preview_roster_csv(upload, batch):
         rows.append(row)
 
     if not rows:
-        return [], "CSV contains no data rows."
+        return [], "Roster contains no data rows."
 
     email_seen = set()
     roll_seen = set()

@@ -1,1 +1,16 @@
-{% extends "core/base.html" %}{% block content %}<h1>Roster import results: {{ batch.name }}</h1><ul>{% for row in rows %}<li>Row {{ row.row_number }}: {{ row.email }}{% if row.invite_url %} — invite: <a href="{{ row.invite_url }}">{{ row.invite_url }}</a>{% else %} — skipped: {% for error in row.errors %}{{ error }}{% if not forloop.last %}; {% endif %}{% endfor %}{% endif %}</li>{% endfor %}</ul><p><a href="{% url 'roster_import' batch.id %}">Import another roster</a></p>{% endblock %}
+{% extends "core/workflow.html" %}
+{% block task_title %}Invitation results{% endblock %}
+{% block path %}<nav class="task-nav"><a href="{% url 'create_invite' %}">← Invitations</a></nav>{% endblock %}
+{% block heading %}Invitation results{% if batch %} · {{ batch.name }}{% endif %}{% endblock %}
+{% block instruction %}{% if not replacement %}Step 3 of 3 · {% endif %}{% if send %}Check invitation history for delivery updates.{% else %}Share each personal link only with its intended recipient.{% endif %}{% endblock %}
+{% block task %}
+  <a href="{% url 'invitation_history' %}">View invitation history →</a>
+  <ul>{% for row in rows %}
+    <li>{% if row.row_number %}Row {{ row.row_number }} · {% endif %}{{ row.name }} ({{ row.role }}) · {{ row.email }}
+      {% if row.errors %}— Skipped · {{ row.errors|join:", " }}
+      {% elif row.invite_url %}{% include "core/invitation_link.html" with link=row.invite_url recipient=row.email %}
+      {% else %}— Queued{% endif %}
+    </li>
+  {% endfor %}</ul>
+  {% if batch %}<div class="inline-links"><a href="{% url 'roster_import' batch.id %}">Import another roster</a><a href="{% url 'coordinator_batch_teams' batch.id %}">View batch teams →</a></div>{% endif %}
+{% endblock %}

@@ -1,1 +1,34 @@
-{% extends "core/base.html" %}{% block content %}<h1>Create invite</h1>{% if error %}<p class="error">{{ error }}</p>{% endif %}{% if invite_url %}<p>Share this one-time invite URL: <a href="{{ invite_url }}">{{ invite_url }}</a></p>{% else %}<form method="post">{% csrf_token %}<label>Email</label><input type="email" name="email" required><label>Role</label><select name="role"><option value="student">Student</option><option value="guide">Guide</option><option value="coordinator">Coordinator</option></select><label>Department (coordinator invite)</label><select name="department"><option value="">Choose department</option>{% for department in departments %}<option value="{{ department.id }}">{{ department.name }}</option>{% endfor %}</select><label>Batch (student or guide invite)</label><select name="batch"><option value="">Choose batch</option>{% for batch in batches %}<option value="{{ batch.id }}">{{ batch.department.name }} — {{ batch.name }}</option>{% endfor %}</select><p><button>Create invite</button></p></form>{% endif %}{% endblock %}
+{% extends "core/workflow.html" %}
+{% load static %}
+{% block task_title %}Invitations{% endblock %}
+{% block path %}<nav class="task-nav" aria-label="Back"><a href="{% url 'dashboard'  %}">← Overview</a></nav>{% endblock %}
+{% block heading %}Invitations{% endblock %}
+{% block instruction %}Upload one Excel roster for students and guides, or invite one person by email address.{% endblock %}
+{% block task %}
+  <div class="inline-links">
+    <a href="{% url 'invitation_history' %}">Invitation history</a>
+    <a href="{% url 'invitation_settings' %}">Email settings</a>
+  </div>
+  <h2>Invite students and guides via Excel</h2>
+  <p><a href="{% static 'core/invitations.xlsx' %}" download>Download Excel template ↓</a> · One workbook per batch</p>
+  <div class="inline-links">
+    {% for batch in batches %}
+      <a href="{% url 'roster_import' batch.id %}">{{ batch.department.name }} · {{ batch.name }} →</a>
+    {% empty %}
+      <a href="{% url 'department_list' %}">Set up departments</a>
+      <a href="{% url 'batch_list' %}">Create a batch</a>
+    {% endfor %}
+  </div>
+  <h2>Individual invitation</h2>
+  {% if invite_url %}
+  <p>Invitation for {{ recipient }}</p>
+  {% include "core/invitation_link.html" with link=invite_url %}
+  {% else %}
+  <form method="post">{% csrf_token %}
+  <label for="email">Email</label><input type="email" id="email" name="email" required>
+  <label for="role">Role</label><select id="role" name="role"><option value="student">Student</option><option value="guide">Guide</option><option value="coordinator">Coordinator</option></select>
+  <label for="department">Department (coordinator invite)</label><select id="department" name="department"><option value="">Choose department</option>{% for department in departments %}<option value="{{ department.id }}">{{ department.name }}</option>{% endfor %}</select>
+  <label for="batch">Batch (student or guide invite)</label><select id="batch" name="batch"><option value="">Choose batch</option>{% for batch in batches %}<option value="{{ batch.id }}">{{ batch.department.name }} — {{ batch.name }}</option>{% endfor %}</select>
+  {% include "core/delivery_actions.html" %}
+  </form>{% endif %}
+{% endblock %}

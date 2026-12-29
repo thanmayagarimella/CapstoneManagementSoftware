@@ -1,1 +1,12 @@
-{% extends "core/base.html" %}{% block content %}<h1>Review roster import: {{ batch.name }}</h1><p>Rows with errors will be skipped. Review the valid rows and confirm to create their pending invites.</p><table><thead><tr><th>CSV row</th><th>Name</th><th>Email</th><th>Role</th><th>Roll number</th><th>Errors</th></tr></thead><tbody>{% for row in rows %}<tr><td>{{ row.row_number }}</td><td>{{ row.name }}</td><td>{{ row.email }}</td><td>{{ row.role }}</td><td>{{ row.roll_number }}</td><td>{% for error in row.errors %}<div class="error">{{ error }}</div>{% empty %}Ready{% endfor %}</td></tr>{% endfor %}</tbody></table><form method="post" action="{% url 'confirm_roster_import' batch.id %}">{% csrf_token %}<input type="hidden" name="preview_key" value="{{ preview_key }}"><button>Import valid rows</button></form>{% endblock %}
+{% extends "core/workflow.html" %}
+{% block task_title %}Review roster import: {{ batch.name }}{% endblock %}
+{% block path %}<nav class="task-nav" aria-label="Back"><a href="{% url 'roster_import' batch.id %}">← Choose another file</a></nav>{% endblock %}
+{% block heading %}Review roster import: {{ batch.name }}{% endblock %}
+{% block instruction %}Step 2 of 3 · Check the names and email addresses before importing.{% endblock %}
+{% block task %}
+  <p><strong>{{ ready }} of {{ rows|length }} ready.</strong> Rows with errors will be skipped. Confirm within 15 minutes to create invitation links.</p>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Roster preview"><table><thead><tr><th>Row</th><th>Name</th><th>Email</th><th>Role</th><th>Roll number</th><th>Errors</th></tr></thead><tbody>{% for row in rows %}<tr><td>{{ row.row_number }}</td><td>{{ row.name }}</td><td>{{ row.email }}</td><td>{{ row.role }}</td><td>{{ row.roll_number }}</td><td>{% for error in row.errors %}<div class="error">{{ error }}</div>{% empty %}Ready{% endfor %}</td></tr>{% endfor %}</tbody></table></div>
+  {% if ready %}<form method="post" action="{% url 'confirm_roster_import' batch.id %}">{% csrf_token %}<input type="hidden" name="preview_key" value="{{ preview_key }}">
+  {% include "core/delivery_actions.html" %}</form>
+  {% else %}<p><a href="{% url 'roster_import' batch.id %}">Upload a corrected file</a></p>{% endif %}
+{% endblock %}

@@ -1,1 +1,17 @@
-{% extends "core/base.html" %}{% block content %}<h1>Topic and guide: {{ team.name }}</h1>{% if error %}<p class="error">{{ error }}</p>{% endif %}{% if proposal %}<p>Latest topic: {{ proposal.title }} — {{ proposal.get_status_display }}</p>{% else %}<p>No topic has been submitted yet.</p>{% endif %}{% if current_assignment %}<p>Current guide: {{ current_assignment.guide.name }}</p>{% endif %}<h2>Guide preferences</h2><ol>{% for preference in preferences %}<li>{{ preference.guide.name }}</li>{% empty %}<li>No preferences listed.</li>{% endfor %}</ol><h2>Available guides and current load</h2><ul>{% for row in guides %}<li>{{ row.user.name }} — {{ row.load }} / {{ row.limit }} teams{% if row.load < row.limit and proposal %}<form method="post">{% csrf_token %}<input type="hidden" name="guide_id" value="{{ row.user.id }}"><button>Assign {{ row.user.name }}</button></form>{% endif %}</li>{% empty %}<li>No guides are enrolled in this batch.</li>{% endfor %}</ul>{% endblock %}
+{% extends "core/workflow.html" %}
+{% block task_title %}Topic and guide: {{ team.name }}{% endblock %}
+{% block path %}<nav class="task-nav" aria-label="Back"><a href="{% url 'coordinator_batch_teams' team.batch_id %}">← Batch teams</a></nav>{% endblock %}
+{% block heading %}Topic and guide: {{ team.name }}{% endblock %}
+{% block instruction %}Compare the team’s preferences with each guide’s available capacity.{% endblock %}
+{% block task %}
+  {% if proposal %}
+  <p>Latest topic: {{ proposal.title }} — {{ proposal.get_status_display }}</p>{% else %}
+  <p>No topic has been submitted yet.</p>{% endif %}{% if current_assignment %}
+  <p>Current guide: {{ current_assignment.guide.name }}</p>{% endif %}
+  <h2>Guide preferences</h2>
+  <ol>{% for preference in preferences %}<li>{{ preference.guide.name }}</li>{% empty %}<li>No preferences listed.</li>{% endfor %}</ol>
+  <h2>Available guides and current load</h2>
+  <ul>{% for row in guides %}<li>{{ row.user.name }} — {{ row.load }} / {{ row.limit }} teams{% if row.load < row.limit and proposal %}
+  <form method="post">{% csrf_token %}<input type="hidden" name="guide_id" value="{{ row.user.id }}">
+  <button>Assign {{ row.user.name }}</button></form>{% endif %}</li>{% empty %}<li>No guides are enrolled in this batch.</li>{% endfor %}</ul>
+{% endblock %}

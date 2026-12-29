@@ -1,1 +1,8 @@
-{% extends "core/base.html" %}{% block content %}<h1>Milestones: {{ team.name }}</h1><ul>{% for milestone in milestones %}<li>{{ milestone.name }} — due {{ milestone.deadline }}{% if milestone.published_at %} — marks published{% endif %} · <a href="{% url 'milestone_submission' team.id milestone.id %}">Submission and marks</a></li>{% empty %}<li>No milestones are configured for this batch.</li>{% endfor %}</ul>{% endblock %}
+{% extends "core/workflow.html" %}
+{% block task_title %}Milestones: {{ team.name }}{% endblock %}
+{% block path %}{% include "core/project_nav.html" with active="milestones" %}{% endblock %}
+{% block heading %}Milestones: {{ team.name }}{% endblock %}
+{% block instruction %}Open a milestone to submit files, check previous versions or view published marks.{% endblock %}
+{% block task %}
+  <ul>{% for milestone in milestones %}<li>{{ milestone.name }} — due {{ milestone.deadline }}{% if milestone.published_at %} — marks published{% endif %} · <a href="{% url 'milestone_submission' team.id milestone.id %}">Submission and marks</a></li>{% empty %}<li>No milestones are configured for this batch.</li>{% endfor %}</ul>
+{% endblock %}

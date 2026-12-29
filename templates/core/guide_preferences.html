@@ -1,1 +1,14 @@
-{% extends "core/base.html" %}{% block content %}<h1>Guide preferences: {{ team.name }}</h1>{% if error %}<p class="error">{{ error }}</p>{% endif %}{% if locked %}<p>Preferences are locked after assignment.</p>{% endif %}<form method="post">{% csrf_token %}<p>Enter a unique rank from 1 (first choice) to 5. Leave other guides blank.</p><ul>{% for guide in guides %}<li><label>{{ guide.name }} ({{ guide.email }}) <input type="number" name="rank_{{ guide.id }}" min="1" max="5" value="{% for preference in preferences %}{% if preference.guide_id == guide.id %}{{ preference.rank }}{% endif %}{% endfor %}" {% if locked %}disabled{% endif %}></label></li>{% empty %}<li>No guides are enrolled in this batch.</li>{% endfor %}</ul>{% if not locked %}<button>Save preferences</button>{% endif %}</form><p><a href="{% url 'topic_proposal' team.id %}">Back to topic proposal</a></p>{% endblock %}
+{% extends "core/workflow.html" %}
+{% block task_title %}Guide preferences: {{ team.name }}{% endblock %}
+{% block path %}{% include "core/project_nav.html" with active="guide" %}{% endblock %}
+{% block heading %}Guide preferences: {{ team.name }}{% endblock %}
+{% block instruction %}Rank up to five guides before your coordinator makes the assignment.{% endblock %}
+{% block task %}
+  {% if locked %}
+  <p>Preferences are locked after assignment.</p>{% endif %}
+  <form method="post">{% csrf_token %}
+  <p>Enter a unique rank from 1 (first choice) to 5. Leave other guides blank.</p>
+  <ul>{% for guide in guides %}<li>
+  <label>{{ guide.name }} ({{ guide.email }}) <input type="number" name="rank_{{ guide.id }}" min="1" max="5" value="{% for preference in preferences %}{% if preference.guide_id == guide.id %}{{ preference.rank }}{% endif %}{% endfor %}" {% if locked %}disabled{% endif %}></label></li>{% empty %}<li>No guides are enrolled in this batch.</li>{% endfor %}</ul>{% if not locked %}
+  <button>Save preferences</button>{% endif %}</form>
+{% endblock %}

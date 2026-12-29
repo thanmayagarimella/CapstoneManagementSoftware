@@ -495,7 +495,26 @@ class TeamInvitation(models.Model):
         return self.status == self.Status.OPEN and self.expires_at > timezone.now()
 
 
+class InvitationSender(models.Model):
+    university = models.OneToOneField(University, on_delete=models.CASCADE)
+    host = models.CharField(max_length=253)
+    port = models.PositiveSmallIntegerField(default=587)
+    address = models.EmailField()
+    username = models.CharField(max_length=254)
+    encrypted_password = models.TextField()
+
+
 class Invite(models.Model):
+    class Delivery(models.TextChoices):
+        MANUAL = "manual", "Link created"
+        QUEUED = "queued", "Queued"
+        SENDING = "sending", "Sending"
+        SENT = "sent", "Sent"
+        FAILED = "failed", "Failed"
+
+    delivery = models.CharField(max_length=10, choices=Delivery.choices, default=Delivery.MANUAL, db_index=True)
+    delivery_updated = models.DateTimeField(null=True, blank=True)
+    recipient_name = models.CharField(max_length=200, blank=True)
     class Status(models.TextChoices):
         OPEN = "open", "Open"
         USED = "used", "Used"

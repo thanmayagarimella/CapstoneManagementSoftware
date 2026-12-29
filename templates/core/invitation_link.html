@@ -1,0 +1,8 @@
+<p><a href="{{ link }}">{{ link }}</a></p>
+{% if request.is_secure %}
+  <div class="inline-links">
+    <a href="mailto:{{ recipient|urlencode:'' }}?subject=Capstone%20invitation&amp;body=Please%20join%20your%20capstone%20workspace%20using%20this%20personal%20link%3A%0D%0A{{ link|urlencode:'' }}%0D%0A%0D%0AThis%20link%20expires%20in%207%20days.">Open email draft</a>
+  </div>
+{% else %}
+  <small>Use the hosted HTTPS app to share invitations with other devices.</small>
+{% endif %}

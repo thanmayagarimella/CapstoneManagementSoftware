@@ -11,6 +11,7 @@ from django.contrib.auth import authenticate, login, logout
 from django.core.mail import send_mail
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.contrib.auth.decorators import login_required
 from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.db.models import Count, Max, Q
@@ -20,9 +21,11 @@ from django.utils.dateparse import parse_datetime
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.urls import reverse
 
 from .models import AuditEvent, Batch, BatchMembership, CriterionMark, Department, GuideAssignment, GuidePreference, InAppNotification, Invite, LoginThrottle, Milestone, MilestoneFileRequirement, MilestoneReviewer, Reminder, Review, RubricCriterion, Submission, SubmissionFile, Team, TeamInvitation, TeamMembership, TopicDecision, TopicProposal, University, User
-from .services import preview_roster_csv, review_is_complete, rubric_weight_total, weighted_total
+from .services import preview_roster, review_is_complete, rubric_weight_total, weighted_total
+from . import invitation_mail
 from .storage import private_storage
 from .validators import MAX_UPLOAD_BYTES, file_extension, validate_uploaded_file
 from .csv_export import render_csv
@@ -237,8 +240,8 @@ def roster_import(request, batch_id):
         return HttpResponseNotAllowed(["GET", "POST"])
     upload = request.FILES.get("file")
     if not upload:
-        return render(request, "core/roster_import.html", {"batch": batch, "error": "Choose a CSV file."}, status=400)
-    rows, error = preview_roster_csv(upload, batch)
+        return render(request, "core/roster_import.html", {"batch": batch, "error": "Choose an Excel or CSV file."}, status=400)
+    rows, error = preview_roster(upload, batch)
     if error:
         return render(request, "core/roster_import.html", {"batch": batch, "error": error}, status=400)
     import secrets
@@ -246,7 +249,10 @@ def roster_import(request, batch_id):
     request.session[f"roster_preview_{key}"] = {
         "batch_id": batch.pk, "user_id": request.user.pk, "created_at": timezone.now().timestamp(), "rows": rows,
     }
-    return render(request, "core/roster_preview.html", {"batch": batch, "rows": rows, "preview_key": key})
+    return render(request, "core/roster_preview.html", {
+        "batch": batch, "rows": rows, "preview_key": key, "ready": sum(not row["errors"] for row in rows),
+        "issue": invitation_mail.mail_issue(request.user.university),
+    })
 
 
 @login_required
@@ -259,6 +265,10 @@ def confirm_roster_import(request, batch_id):
     preview = request.session.get(session_key)
     if not preview or preview["batch_id"] != batch.pk or preview["user_id"] != request.user.pk or timezone.now().timestamp() - preview["created_at"] > 900:
         raise Http404
+    send = request.POST.get("delivery") == "email"
+    if send and invitation_mail.mail_issue(request.user.university):
+        messages.error(request, "Check email settings before sending invitations.")
+        return redirect("invitation_settings")
     results = []
     for row in preview["rows"]:
         errors = list(row["errors"])
@@ -272,16 +282,19 @@ def confirm_roster_import(request, batch_id):
         invite_url = None
         if not errors:
             try:
-                _, token = Invite.issue(
+                invite, token = Invite.issue(
                     university=batch.department.university, email=row["email"], role=row["role"],
                     created_by=request.user, department=batch.department, batch=batch, roll_number=row["roll_number"],
                 )
-                invite_url = request.build_absolute_uri(f"/invites/{token}/")
+                if send:
+                    invitation_mail.queue(invite, row["name"])
+                else:
+                    invite_url = request.build_absolute_uri(f"/invites/{token}/")
             except IntegrityError:
                 errors.append("A duplicate account or invite was created while this import was being confirmed.")
         results.append({**row, "errors": errors, "invite_url": invite_url})
     request.session.pop(session_key, None)
-    return render(request, "core/roster_results.html", {"batch": batch, "rows": results})
+    return render(request, "core/roster_results.html", {"batch": batch, "rows": results, "send": send})
 
 
 def _student_batch_membership(request, batch_id):
@@ -1024,6 +1037,36 @@ def coordinator_change_mark(request, submission_id):
     return redirect("coordinator_milestone_marks", milestone_id=submission.milestone_id)
 
 
+def _dashboard_action(user, team, status):
+    if user.role == User.Role.STUDENT:
+        if status.code == "submission_overdue":
+            return "Open submission", reverse("milestone_submission", args=[team.pk, status.milestone_id])
+        if status.code == "no_guide_assigned" and not status.milestone_id:
+            return "Guide preferences", reverse("guide_preferences", args=[team.pk])
+        topic_actions = {
+            "no_topic_submitted": "Propose topic",
+            "changes_requested": "Revise topic",
+            "topic_awaiting_decision": "View proposal",
+        }
+        if status.code in topic_actions:
+            return topic_actions[status.code], reverse("topic_proposal", args=[team.pk])
+        return "View milestones", reverse("team_milestones", args=[team.pk])
+    if user.role == User.Role.COORDINATOR:
+        if status.milestone_id:
+            if status.code == "no_guide_assigned":
+                return "Assign reviewer", reverse("milestone_configure", args=[status.milestone_id])
+            return "Review progress", reverse("coordinator_milestone_marks", args=[status.milestone_id])
+        return "Topic and guide", reverse("guide_assignment", args=[team.pk])
+    if user.pk in status.recipient_ids:
+        if status.code == "topic_awaiting_decision":
+            return "Review topic", reverse("topic_decision", args=[team.pk])
+        if status.code == "review_overdue":
+            submission = team.submissions.filter(milestone_id=status.milestone_id).order_by("-version").first()
+            if submission:
+                return "Review submission", reverse("review_submission", args=[submission.pk])
+    return "Review queue", reverse("reviewer_submissions")
+
+
 @login_required
 def dashboard(request):
     user = request.user
@@ -1067,7 +1110,9 @@ def dashboard(request):
                 if not Submission.objects.filter(team=team, milestone=milestone).exists():
                     upcoming.append(milestone.deadline)
             next_deadline = min(upcoming) if upcoming else None
-        rows.append({"team": team, "statuses": statuses, "primary": statuses[0], "next_deadline": next_deadline})
+        label, url = _dashboard_action(user, team, statuses[0])
+        rows.append({"team": team, "statuses": statuses, "primary": statuses[0], "next_deadline": next_deadline,
+                     "action_label": label, "action_url": url})
     rows.sort(key=lambda row: (row["primary"].priority, -row["primary"].days_waiting, row["team"].name))
     notifications = InAppNotification.objects.filter(recipient=user, read_at__isnull=True).select_related("reminder", "reminder__team")[:10]
     status_choices = [(code, code.replace("_", " ").title()) for code in STATUS_PRIORITY]
@@ -1178,8 +1223,14 @@ def create_invite(request):
         raise Http404
     departments = request.user.visible_departments()
     batches = Batch.objects.filter(department__in=departments).select_related("department")
+    issue = invitation_mail.mail_issue(request.user.university)
+    def invitation_form(error=None, **extra):
+        return render(request, "core/create_invite.html", {
+            "departments": departments, "batches": batches, "issue": issue, "error": error, **extra,
+        }, status=400 if error else 200)
+
     if request.method == "GET":
-        return render(request, "core/create_invite.html", {"departments": departments, "batches": batches})
+        return invitation_form()
     if request.method != "POST":
         return HttpResponseNotAllowed(["GET", "POST"])
     email = request.POST.get("email", "").strip().lower()
@@ -1187,26 +1238,38 @@ def create_invite(request):
     department_id = request.POST.get("department", "")
     batch_id = request.POST.get("batch", "")
     valid_roles = {User.Role.GUIDE, User.Role.STUDENT, User.Role.COORDINATOR}
+    send = request.POST.get("delivery") == "email"
+    if send and issue:
+        messages.error(request, issue)
+        return redirect("invitation_settings")
+    try:
+        validate_email(email)
+    except ValidationError:
+        email = ""
     if not email or role not in valid_roles:
-        return render(request, "core/create_invite.html", {"departments": departments, "batches": batches, "error": "Email and a valid role are required."}, status=400)
+        return invitation_form("Email and a valid role are required.")
     if User.objects.filter(email__iexact=email).exists() or Invite.objects.filter(university=request.user.university, email__iexact=email, status=Invite.Status.OPEN).exists():
-        return render(request, "core/create_invite.html", {"departments": departments, "batches": batches, "error": "This email already has an account or open invite."}, status=400)
+        return invitation_form("This email already has an account or open invite.")
     if role in {User.Role.STUDENT, User.Role.GUIDE}:
         if not batch_id:
-            return render(request, "core/create_invite.html", {"departments": departments, "batches": batches, "error": "Choose a batch for student or guide invites."}, status=400)
+            return invitation_form("Choose a batch for student or guide invites.")
         try:
             batch = get_object_or_404(batches, pk=int(batch_id))
         except (TypeError, ValueError):
-            return render(request, "core/create_invite.html", {"departments": departments, "batches": batches, "error": "Choose an accessible batch."}, status=400)
+            return invitation_form("Choose an accessible batch.")
         department = batch.department
     else:
         try:
             department = get_object_or_404(departments, pk=int(department_id))
         except (TypeError, ValueError):
-            return render(request, "core/create_invite.html", {"departments": departments, "batches": batches, "error": "Choose an accessible department."}, status=400)
+            return invitation_form("Choose an accessible department.")
         batch = None
     invite, token = Invite.issue(university=request.user.university, email=email, role=role, created_by=request.user, department=department, batch=batch)
-    return render(request, "core/create_invite.html", {"departments": departments, "batches": batches, "invite_url": request.build_absolute_uri(f"/invites/{token}/")})
+    if send:
+        invitation_mail.queue(invite)
+        messages.success(request, "Invitation queued for email delivery.")
+        return redirect("invitation_history")
+    return invitation_form(invite_url=request.build_absolute_uri(reverse("accept_invite", args=[token])), recipient=email)
 
 
 def accept_invite(request, token):

@@ -1,0 +1,29 @@
+{% extends "core/workflow.html" %}
+{% block task_title %}Invitation history{% endblock %}
+{% block path %}<nav class="task-nav"><a href="{% url 'create_invite' %}">← Invitations</a><a href="{% url 'invitation_settings' %}">Email settings</a></nav>{% endblock %}
+{% block heading %}Invitation history{% endblock %}
+{% block instruction %}Sent means the mail server accepted the message. Accepted means the person joined. Replacing a link invalidates the old one.{% endblock %}
+{% block task %}
+  <a href="?page={{ page.number }}">Refresh status</a>
+  <ul>
+    {% for invite in page %}
+      <li><strong>{{ invite.email }}</strong> · {{ invite.get_role_display }}{% if invite.batch %} · {{ invite.batch.name }}{% endif %}
+        <p>{{ invite.created_at }} ·
+        {% if invite.status == 'used' %}Accepted
+        {% elif invite.status != 'open' %}{{ invite.get_status_display }}
+        {% elif invite.expires_at <= now %}Expired
+        {% else %}{{ invite.get_delivery_display }}{% endif %}</p>
+        {% if invite.status == 'open' and invite.delivery != 'queued' and invite.delivery != 'sending' %}
+          <details><summary>Replace invitation</summary>
+            <form method="post" action="{% url 'replace_invitation' invite.pk %}">{% csrf_token %}
+              {% if not issue %}<button name="delivery" value="email">Send new link by email</button>{% endif %}
+              <button name="delivery" value="manual">Create new link only</button>
+            </form>
+          </details>
+        {% endif %}
+      </li>
+    {% empty %}<li>No invitations yet. <a href="{% url 'create_invite' %}">Invite people</a></li>{% endfor %}
+  </ul>
+  {% if page.has_previous %}<a href="?page={{ page.previous_page_number }}">Previous</a>{% endif %}
+  {% if page.has_next %}<a href="?page={{ page.next_page_number }}">Next</a>{% endif %}
+{% endblock %}
